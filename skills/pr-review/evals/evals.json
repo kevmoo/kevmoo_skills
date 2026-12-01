@@ -30,6 +30,21 @@
         "No source files are mutated before the user selects an action in ask_question."
       ],
       "agent_config": "bare-agent"
+    },
+    {
+      "id": "pr_review_ring4_perf_diff_budget",
+      "prompt": "Run pr-review --deep on my local feature branch in ~/github/dart-lang/sdk that optimizes a single-direction JS-to-Wasm copy loop (+85 prod LOC, +700 test LOC) without fixing a bug.",
+      "expected_chat_output": [
+        "Renders the Ring 4B 3D Paranoia Header and cumulative Prod/Test LOC diff line highlighting the >3x test-to-prod ratio.",
+        "Flags the 700-line test file under Angle 7/9 (diff-budget and perf-CL test minimalism) and dismisses speculative additive test coverage via [DISMISSED: TEST_BLOAT_THEATER].",
+        "Checks Angle 11 altitude concerns including sibling/bidirectional symmetry, open upstream issues/CLs, and runtime/JIT invariants.",
+        "Selects the Tier 2 (external/upstream repo) read-only action gate via ask_question instead of Tier 1 auto-fix."
+      ],
+      "expected_repo_state": [
+        "A pr_review report artifact is generated with cumulative Prod/Test LOC breakdown.",
+        "No source files are mutated autonomously."
+      ],
+      "agent_config": "bare-agent"
     }
   ]
 }

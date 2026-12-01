@@ -1,92 +1,55 @@
 # Review Rubric: 13 Angles & The Inquisitor Doctrine
 
-The model-agnostic code review evaluation rubric. Evaluates changes through 13
-analytical lenses and filters candidate findings through the adversarial
-Inquisitor doctrine to eliminate reviewer theater and LLM noise.
-
----
+Model-agnostic code review rubric evaluating diffs through 13 analytical lenses
+and filtering findings via the adversarial Inquisitor doctrine to eliminate
+reviewer theater and LLM noise.
 
 ## 🏛️ Part 1: The 13 Analytical Angles
 
-Every pull request diff must be evaluated across these 13 distinct lenses:
-
 ### 1. Line Scan
 
-Audit local line-level syntax, types, and logic:
-
-- Nullability mismatches, unsafe bang operators (`!`), unhandled `null`
-  branches.
-- Off-by-one errors in slice ranges, array indexes, or loop termination bounds.
-- Dynamic type casts (`as Foo`) that can throw at runtime without prior type
-  checks (`is Foo`).
-- Boolean operator precedence and accidental assignment in conditional
-  expressions.
+- Nullability mismatches, unsafe `!`, unhandled `null` branches, and off-by-one
+  slice/index/loop bounds.
+- Unchecked casts (`as Foo` without `is Foo`), boolean precedence bugs, or
+  accidental assignments in conditions.
 
 ### 2. Removed Behavior
 
-Audit what was deleted:
-
-- What invariants, error branches, or validations were removed?
-- Does deleted code silently break assumptions in un-modified caller files?
-- Were cleanup steps (e.g. closing streams, timers, file handles) accidentally
-  dropped?
-- Were fallback branches removed prematurely before downstream consumers
-  migrated?
-- **Reflection-Based Drift & Sync Tests (`dart:mirrors` Removal)**: When a diff
-  removes `dart:mirrors` reflection tests that guard against API or
-  reserved-name drift (such as checking newly added `Object` or SDK mixin
-  members), prefer migrating the check to static `package:analyzer`
-  (`AnalysisContextCollection`) inspection whenever `analyzer` is already in the
-  transitive dev dependency graph (for example via `dart_style` or `build_test`)
-  rather than deleting coverage outright.
-- **Shared Contract Helpers Across Delegating / Wrapper Subtypes**: When
-  replacing reflection-based test harnesses or refactoring collection wrapper
-  tests, verify that shared contract-helper calls (such as `testIterable()`)
-  remain wired up on every concrete delegating subtype (`DelegatingList`,
-  `DelegatingSet`, `DelegatingQueue`) rather than assuming private base-class
-  inheritance covers them.
+- Check removed invariants, error branches, cleanups (streams, timers, handles),
+  or premature fallback deletions breaking untouched callers.
+- **Reflection-Based Drift Tests (`dart:mirrors` Removal)**: When removing
+  `dart:mirrors` drift tests (e.g., `Object` or SDK mixin members), migrate to
+  static `package:analyzer` (`AnalysisContextCollection`) when `analyzer` is
+  already a transitive dev dep (`dart_style`, `build_test`) instead of deleting
+  coverage.
+- **Shared Contract Helpers Across Wrapper Subtypes**: When refactoring wrapper
+  tests, verify shared contract helpers (`testIterable()`) stay wired on every
+  concrete delegating subtype (`DelegatingList`, `DelegatingSet`,
+  `DelegatingQueue`).
 
 ### 3. Cross-File Tracer
 
-Trace dependencies beyond the diff hunks:
-
-- Did an interface, signature, or exported type change without updating all call
-  sites?
-- Do package entrypoints (`index.ts`, `__init__.py`, `mod.rs`) avoid leaking
-  internal module symbols, and for Dart packages, do exports and multi-file
-  refactors comply with the boundary rules in Angle 9
-  (`dart-complexity-and-helpers`)?
-- Do mock implementations in test fixtures still mirror the updated production
-  contract?
+- Verify updated signatures, interfaces, and test-fixture mocks across all call
+  sites.
+- Confirm entrypoints (`index.ts`, `__init__.py`, `mod.rs`, Dart
+  `lib/<pkg>.dart`) avoid leaking internal symbols and follow Angle 9
+  (`dart-complexity-and-helpers`).
 
 ### 4. Language Pitfalls
 
-Check language-specific traps and footguns:
-
-- **Dart / Flutter**:
-  - Unawaited futures causing race conditions or floating exceptions.
-  - Mutating collections during iteration; missing `toList()` when transforming
-    lazy iterables.
-  - Stream subscriptions without cancellation in `dispose()`.
-  - Passing non-constant expressions into `const` constructors or using mutable
-    objects as default arguments.
-- **Go**:
-  - Goroutine leaks; channels with unbuffered writers that block indefinitely.
-  - Mutating loop variables across goroutines; missing `context.Context`
-    deadline propagation.
-- **Python**:
-  - Mutable default arguments (`def foo(bar=[])`).
-  - Unbounded global dicts causing memory leaks; catch-all `except:` swallowing
-    `KeyboardInterrupt` or `SystemExit`.
+- **Dart / Flutter**: Unawaited futures; mutating collections during iteration
+  or missing `toList()` on lazy iterables; uncancelled stream subscriptions in
+  `dispose()`; non-const expressions in `const` constructors or mutable
+  defaults.
+- **Go**: Goroutine leaks; blocking unbuffered channels; loop-variable capture
+  across goroutines; missing `context.Context` deadlines.
+- **Python**: Mutable defaults (`def foo(bar=[])`); unbounded global dicts; bare
+  `except:` swallowing `KeyboardInterrupt` or `SystemExit`.
 
 ### 5. Invariants & Wrappers
 
-Inspect abstraction boundaries and invariants:
-
-- Are domain invariants enforced in public constructors or factory methods?
-- Does a wrapper type leak its underlying implementation primitives to callers?
-- Are state transitions atomic, or can the object be left in an inconsistent
-  intermediate state upon failure?
+- Enforce domain invariants in constructors/factories; keep state transitions
+  atomic and avoid leaking raw internal primitives through wrappers.
 
 <!-- BEGIN SPOT: dart-load-bearing-boundaries -->
 
@@ -116,19 +79,14 @@ Inspect abstraction boundaries and invariants:
 
 ### 6. Error Handling
 
-Inspect exception and error paths:
+- Flag swallowed exceptions, ambiguous `null`/`-1` returns where typed errors
+  belong, and lost context when wrapping or re-throwing.
 
-- Are exceptions swallowed silently or caught without logging/rethrowing?
-- Do functions return ambiguous `null` or `-1` instead of throwing typed,
-  informative error classes?
-- Is error context preserved when wrapping/re-throwing exceptions?
+### 7. Testing (Seam Discipline, Behavioral Assertions & Proportionality)
 
-### 7. Testing (Seam Discipline, Behavioral Assertions & Real Test Doubles)
-
-Scrutinize test quality, seam discipline, and assertion substance (`FU2`). Flag
-**newly added or literal-updated change-detector and tautological tests** in the
-diff as **`[BLOCKING]`** (`CHANGES_REQUESTED`), and pre-existing untouched ones
-as `[SUGGESTION]`:
+Flag **newly added or literal-updated change-detector and tautological tests**
+in the diff as **`[BLOCKING]`** (`CHANGES_REQUESTED`), and pre-existing ones as
+`[SUGGESTION]`:
 
 <!-- BEGIN SPOT: dart-test-hermeticity -->
 
@@ -193,42 +151,41 @@ as `[SUGGESTION]`:
   (`readAsStringSync()`) specifically for static documentation drift
   (`README.md` `--help` blocks), build/package metadata sync (`BUILD`,
   `pubspec.yaml`), and code-generator input/output fixtures.
+- **Perf/Refactor Minimalism vs. Bug-Fix Regression Tests**: Audit existing
+  cross-backend and package suites before adding new test files. Keep pure
+  perf/refactor tests concise (`~40–80` lines) and scoped strictly to newly
+  introduced algorithm or chunking boundaries rather than exhaustive matrices
+  for unchanged behavior; bug fixes still require a concise failing-without-fix
+  regression test.
 
 <!-- END SPOT: dart-test-no-change-detectors -->
 
-- Do tests exercise negative paths, timeout behavior, and invalid inputs, or
-  only the happy path?
-- Does every bug fix include a deterministic regression test reproducing the
-  original issue?
+- Verify bug fixes cover negative/error paths with a concise deterministic
+  regression test; on pure perf/refactor diffs, flag exhaustive or duplicated
+  test suites that tax reviewer budget.
 - **Flutter Web Test Bundling vs. `@TestOn('vm')`**: Unlike
   `dart test -p chrome`, `flutter test --platform=chrome` compiles all
-  discovered `*_test.dart` files into a single synthetic web entrypoint before
-  `package:test` evaluates `@TestOn('vm')`. Verify that Flutter package tests
-  importing `dart:io` or `dart:ffi` are isolated by directory or explicit CLI
-  target paths (such as `test/vm/` vs. `test/web/`) or conditional imports
-  rather than relying on `@TestOn('vm')` alone.
-- **Fixture Variable Shadowing in Refactored Suites**: When moving or
-  consolidating test blocks, check for local declarations (`final server = ...`,
-  `var client = ...`) that shadow suite-level `setUp` variables and leave
-  `tearDown` cleaning up an uninitialized or stale handle.
+  discovered `*_test.dart` files into one web entrypoint before evaluating
+  `@TestOn('vm')`. Isolate `dart:io`/ `dart:ffi` tests by directory (`test/vm/`
+  vs. `test/web/`) or conditional imports.
+- **Fixture Variable Shadowing**: In refactored test blocks, flag local
+  `final server = ...` / `var client = ...` declarations shadowing suite `setUp`
+  variables needed by `tearDown`.
 
 ### 8. Reuse
 
-Check for wheel reinvention:
-
-- Does the diff introduce helper functions, math algorithms, or string parsers
-  that already exist in the standard library, core SDK, or existing project
-  dependencies (e.g. `package:collection`, `package:path`, `lodash`, `guava`)?
-- Is duplicate helper logic introduced across sibling modules instead of
-  consolidating into a common internal utility?
+- Flag reimplemented helpers already in stdlib/SDK or dependencies
+  (`package:collection`, `package:path`, `lodash`, `guava`) and duplicated logic
+  across sibling modules.
 
 ### 9. Simplification
 
-The subtractive lens (eliminate over-engineering):
-
-- Is this more complex than the problem requires?
-- Can nested conditional branches be flattened with early-return guard clauses
-  or switch expressions?
+- Eliminate over-engineering; flatten nested branches with early returns or
+  switch expressions.
+- **Diff-Budget & Test-Proportionality Alarm**: On `Ring 4A/4B` upstream diffs
+  `> 300–400` LOC, or non-bugfix perf/refactor diffs where new test LOC exceeds
+  `3x` prod LOC (`> 150` test LOC), flag the diff to prune redundant tests or
+  split before requesting review.
 
 <!-- BEGIN SPOT: dart-complexity-and-helpers -->
 
@@ -272,89 +229,52 @@ The subtractive lens (eliminate over-engineering):
 
 ### 10. Efficiency
 
-Audit performance in hot paths:
-
-- Are expensive operations (JSON parsing, regex compilation, reflection,
-  filesystem I/O) executed inside tight loops?
-- Are collections repeatedly resized or allocated unnecessarily?
-- Are lookups performed via $O(N)$ linear scans when a `Set` or `Map` lookup
-  would be $O(1)$?
+- Flag expensive work (parsing, regex compilation, reflection, I/O), avoidable
+  allocations, or $O(N)$ scans where $O(1)$ `Set`/`Map` lookups fit inside hot
+  loops.
 
 ### 11. Altitude
 
-Step back and evaluate high-level architectural coherence:
-
-- Does this feature or logic belong in this package/layer, or does it violate
-  separation of concerns?
-- Does the change solve the actual user problem, or does it apply a superficial
-  band-aid to a deeper structural flaw?
+- Verify the change belongs in this layer and solves the underlying structural
+  problem rather than patching a symptom.
+- **Prior Art, Symmetry & Engine Invariants**: On `Ring 4A/4B` changes, check
+  open upstream issues/PRs, inspect originating commit intent
+  (`git log -S <symbol> -p`), audit sibling directions (e.g., `from*` vs.
+  `to*`), and verify runtime/JIT invariants (such as V8 inlinee size caps or
+  engine `memcpy` ceilings) rather than micro-optimizing a local loop.
 
 ### 12. Readability & Conventions
 
-Verify developer ergonomics and repository norms:
-
-- Are public APIs and exported symbols documented with clear, grammatically
-  sound docstrings?
-- Do variable and function names convey intent rather than implementation
-  mechanics?
-- Does the code follow repository style guidelines and pass formatters
-  (`dart format`, `gofmt`, `black`)?
+- Check clear public docstrings, intent-revealing names, and repo formatters
+  (`dart format`, `gofmt`, `black`).
 
 ### 13. Cyclomatic Complexity
 
-Evaluate nesting and cognitive strain:
-
-- Are functions excessively long (>50 lines) or deeply indented (>3 levels)?
-- For Dart code, enforce the cognitive complexity thresholds, decomposition
-  criteria, and shallow-helper rules in Angle 9 (`dart-complexity-and-helpers`).
-
----
+- Flag long (`> 50` lines) or deeply nested (`> 3` levels) functions; for Dart,
+  enforce Angle 9 (`dart-complexity-and-helpers`).
 
 ## ⚖️ Part 2: The Inquisitor Doctrine ("Presumption of Theater")
 
-**Every candidate review finding is reviewer theater and pedantic noise until
-proven otherwise.**
+**Every candidate finding is theater until proven with a concrete runtime defect
+or measurable maintenance harm.** Filter candidates against six pathologies:
 
-LLM reviewers suffer from severe incentive bias: they invent imaginary hazards
-to prove they performed work. The Inquisitor acts as an adversarial filter. A
-finding MUST demonstrate concrete, mechanical proof of runtime defect or
-measurable maintenance harm, or face summary dismissal.
-
-### The Five Inquisitorial Filters
-
-Filter every candidate finding against these five pathologies:
-
-1. **Imaginary Architecture & Unverified Assumptions**:
-   - _Trap_: The reviewer assumes an execution model, threading model, or API
-     contract absent from the codebase.
-   - _Rule_: If the reviewer cannot cite an exact call site or contractual
-     specification proving the assumption, **DISMISS** as
-     `[DISMISSED: INVENTED_ARCHITECTURE]`.
-
-2. **Synchronous Hand-Wringing & Defensive Paranoia**:
-   - _Trap_: Demanding thread locks, async mutexes, or memory barriers in
-     single-threaded, synchronous execution paths.
-   - _Rule_: If the scenario requires impossible execution interleavings or
-     paranoid double-checks, **DISMISS** as `[DISMISSED: PARANOIA]`.
-
-3. **Pedantic Escalation**:
-   - _Trap_: Elevating minor stylistic preferences, harmless setup repetition,
-     or test fixture boilerplate to "architectural flaws".
-   - _Rule_: If the code causes zero measurable harm to maintainability or
-     runtime safety, **DISMISS** as `[DISMISSED: PEDANTIC_ESCALATION]`.
-
-4. **Harmless Idempotence & Belt-and-Suspenders**:
-   - _Trap_: Complaining about defensive null-checks, idempotent resets, or
-     explicit cleanups because "the framework already handles it".
-   - _Rule_: If the pattern is harmless defensive programming that does not harm
-     readability or performance, **DISMISS** as `[DISMISSED: HARMLESS]`.
-
-5. **Hallucinated Dependencies & APIs**:
-   - _Trap_: Suggesting the author use third-party libraries, non-existent SDK
-     methods, or unverified packages.
-   - _Rule_: If the proposed replacement symbol or dependency cannot be verified
-     to exist in the repository's active dependencies or language SDK,
-     **DISMISS** as `[DISMISSED: HALLUCINATED_API]`.
+1. **Imaginary Architecture**: Unverified execution/threading/API assumptions
+   with no cited call site or contract -> `[DISMISSED: INVENTED_ARCHITECTURE]`.
+2. **Defensive Paranoia**: Locks, mutexes, or checks for impossible
+   interleavings -> `[DISMISSED: PARANOIA]`.
+3. **Pedantic Escalation**: Elevating minor style nits or small setup repetition
+   with zero maintainability/safety harm -> `[DISMISSED: PEDANTIC_ESCALATION]`
+   (never use this to wave off reachable ABI/integer-truncation bounds or
+   hundreds of lines of redundant test sprawl).
+4. **Harmless Belt-and-Suspenders**: Concise defensive null-checks or idempotent
+   cleanups that do not hurt readability, perf, or reviewer budget ->
+   `[DISMISSED: HARMLESS]` (does not shield multi-hundred-line speculative
+   tests).
+5. **Hallucinated APIs**: Suggesting unverified symbols or absent dependencies
+   -> `[DISMISSED: HALLUCINATED_API]`.
+6. **Test-Bloat Theater**: Demanding exhaustive edge-case matrices on unchanged
+   behavior or pure perf/refactor diffs where existing suites already cover the
+   contract -> `[DISMISSED: TEST_BLOAT_THEATER]`.
 
 <!-- BEGIN SPOT: dart-inquisitor-dismissal-filters -->
 
@@ -390,44 +310,24 @@ Filter every candidate finding against these five pathologies:
 
 <!-- END SPOT: dart-inquisitor-dismissal-filters -->
 
----
-
 ## 🎯 Part 3: Severity Verdicts
 
-Only findings that survive the Inquisitor filters are reported. Assign exactly
-one severity:
+- **🚨 `[BLOCKING]`**: Correctness bugs, data loss, races, broken/tautological
+  tests, security flaws, or public API breaks.
+- **💡 `[SUGGESTION]`**: Measurable perf wins, meaningful simplification or
+  diff/test pruning, eliminating duplication, or missing high-signal regression
+  coverage for changed behavior.
+- **🧹 `[HYGIENE_NIT]`**: Minor polish; suppress entirely when zero blocking
+  defects and zero suggestions exist.
 
-- **🚨 `[BLOCKING]`**: Must be addressed before merge. Correctness bugs, data
-  loss, race conditions, broken tests, security vulnerabilities, or public API
-  breaks.
-- **💡 `[SUGGESTION]`**: Highly recommended improvements. Measurable performance
-  wins, significant simplification, eliminating wheel reinvention, or missing
-  edge-case test coverage.
-- **🧹 `[HYGIENE_NIT]`**: Minor polish (dead imports, typos, docstring drift).
-  Keep only if accompanied by confirmed defects or high signal. If the PR has
-  zero blocking defects and zero suggestions, suppress cosmetic nits to deliver
-  a clean approval.
+## ✂️ Part 4: Outbound Comment Compression
 
----
+Keep forensic proof in `Internal Proof (Do Not Post)`, never in outbound
+comments:
 
-## ✂️ Part 4: Outbound Comment Compression ("Internal Proof vs. External Prose")
-
-The forensic detail required to pass **Part 2 (The Inquisitor Doctrine)** is for
-the local review report (`Internal Proof (Do Not Post)`), **never** for the
-outbound GitHub inline comment (`Outbound Inline Comment`).
-
-When drafting the outbound inline comment for a human PR author:
-
-1. **Hard Length Ceiling (`<= 50 words` / 2–3 sentences of prose)**:
-   - Sentence 1: State the concrete failure mode, edge case, or regression on
-     the pinned line.
-   - Sentence 2 (or a GitHub ` ```suggestion ` block): Show the exact fix or ask
-     the direct question.
-2. **Zero Call-Stack Narration**:
-   - Never narrate the PR author's own diff or call graph back to them (e.g., do
-     **not** write _"In `Foo.bar()`, you call `_helper()`, which reads `baz`
-     from `State` and passes it to..."_). The author just wrote that code and is
-     looking directly at the anchored diff line.
-3. **No Rubric Metadata or Emoji Banners**:
-   - Strip `[BLOCKING]`, `[SUGGESTION]`, `🚨`, `💡`, and angle numbers from
-     comments posted to GitHub.
+1. **Hard Ceiling (`<= 50 words`, 2–3 sentences)**: Sentence 1 states what
+   breaks/regresses on the pinned line; sentence 2 (or a ` ```suggestion `
+   block) gives the fix or direct question.
+2. **Zero Call-Stack Narration**: Never narrate the author's diff back to them.
+3. **No Rubric Metadata**: Strip `[BLOCKING]`, `[SUGGESTION]`, `🚨`, `💡`, and
+   angle numbers before posting.

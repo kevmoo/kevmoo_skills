@@ -55,11 +55,13 @@ to purge hallucinatory AI fluff, pedantic theater, and unverified assumptions.
      ```
    - Classify ownership into two tiers:
      - **Tier 1 (Own Repo `kevmoo/*` + Author `kevmoo` /
-       `$(gh api user --jq .login)` with `headRefName` checked out locally, or
-       local feature branch)**: Local remediation and test execution
-       (`kscripts pr-check`) enabled.
-     - **Tier 2 (External/Peer PR, non-`kevmoo` author, or PR branch not checked
-       out locally)**: Strictly read-only local checkout.
+       `$(gh api user --jq .login)` with `headRefName` checked out locally)**:
+       Local remediation and test execution (`kscripts pr-check`) enabled.
+     - **Tier 2 (External/Upstream Repo, Peer PR, non-`kevmoo` author, or
+       un-checked-out branch — including local `Ring 4A/4B` upstream feature
+       branches)**: Strictly read-only until the user explicitly chooses
+       remediation; enforce cumulative `Prod/Test LOC` and reviewer-budget
+       discipline.
 
 2. **Linked Issue, Spec & Prior Review Thread Extraction (`FU1`)**:
    - When a PR links an issue (`Fixes #N`, `Closes #N`, or prompt issue URL),
@@ -86,7 +88,9 @@ to purge hallucinatory AI fluff, pedantic theater, and unverified assumptions.
      framework & packages) · `Ring 4B` (upstream C++, Dart VM internals, WIMP,
      Skwasm engine). Default to `Review Mode: Standard` on `Ring 0-2` and
      `Review Mode: Deep` on `Ring 3-4` or when `--deep` (`--paranoid`) is
-     passed.
+     passed. On `Ring 4A/4B`, `Deep` means high architectural skepticism and
+     strict reviewer-budget discipline (minimal diffs, no speculative test
+     sprawl).
    - **Confidence (`High | Low`)**: `High` for familiar pure Dart, CLI, package
      & framework code; `Low` (forcing `Review Mode: Deep`) for unfamiliar C++,
      VM internals, or WIMP/Skwasm/engine plumbing.
@@ -158,7 +162,7 @@ dependencies rather than diff hunks in isolation.
      contradicted by passing tests or CI checks, and apply the Inquisitor
      Filters (`[DISMISSED: INVENTED_ARCHITECTURE]`, `[DISMISSED: PARANOIA]`,
      `[DISMISSED: PEDANTIC_ESCALATION]`, `[DISMISSED: HARMLESS]`,
-     `[DISMISSED: HALLUCINATED_API]`).
+     `[DISMISSED: HALLUCINATED_API]`, `[DISMISSED: TEST_BLOAT_THEATER]`).
 3. **Assign Severity**: 🚨 `[BLOCKING]`, 💡 `[SUGGESTION]`, or 🧹
    `[HYGIENE_NIT]` (suppress nits if zero blocking/suggestions exist).
 
@@ -177,6 +181,7 @@ what breaks or regresses** and **(2) the concrete fix**:
 # Code Review: <Repo> PR #<Number> - <PR Title>
 🛡️ Paranoia Tier: Ring <0..4B> (<Label>) · Confidence: <High|Low> · Door: <🚪 One-Way | 🔄 Two-Way> -> Review Mode: <Standard | Deep>
 **PR**: [<owner>/<repo>#<number>](https://github.com/<owner>/<repo>/pull/<number>) | **Author**: `<author>` | **Head**: `<headRef>` (`<headSHA>`)
+**Diff**: Total `+<N>/-<M>` · Prod `+<P>/-<Q>` · Test `+<T>/-<U>` (`<ratio>x` test:prod)
 **Verdict**: `✅ Approved` | `⚠️ Approved with suggestions` | `❌ Changes requested`
 
 ## Executive Summary
@@ -202,14 +207,16 @@ what breaks or regresses** and **(2) the concrete fix**:
 Present the `ask_question` gate tailored to the Ownership Tier (`OQ1`) and
 `Review Mode` (`OQ3`):
 
-- **Tier 1 (Own Repo `kevmoo/*` + Author `kevmoo` or local feature branch)**:
-  1. `"(Recommended) Auto-fix valid findings locally, run tests (kscripts pr-check), and stage/push"`
-  2. `"Keep findings in local report artifact"`
-  3. `"Select findings to post inline to GitHub"`
-  4. _(Include whenever `Review Mode: Standard` was used)_
+- **Tier 1 (Own Repo `kevmoo/*` + Author `kevmoo`)**:
+  1. `"(Recommended) Auto-fix [BLOCKING] findings locally, run tests (kscripts pr-check), and stage/push"`
+  2. _(Include whenever `[SUGGESTION]` findings exist)_
+     `"Auto-fix [BLOCKING] plus selected [SUGGESTION] findings locally (review LOC impact first)"`
+  3. `"Keep findings in local report artifact"`
+  4. `"Select findings to post inline to GitHub"`
+  5. _(Include whenever `Review Mode: Standard` was used)_
      `"Escalate to Deep / Paranoid Review (--deep multi-agent pass)"`
-- **Tier 2 (External/Peer PR or non-`kevmoo` author — Strictly Read-Only Local
-  Checkout)**:
+- **Tier 2 (External/Upstream Repo, Peer PR, or non-`kevmoo` author — Strictly
+  Read-Only Local Checkout)**:
   1. `"(Recommended) Keep findings in local report artifact"`
   2. `"Select findings to post inline to GitHub"`
   3. _(Include whenever `Review Mode: Standard` was used)_
