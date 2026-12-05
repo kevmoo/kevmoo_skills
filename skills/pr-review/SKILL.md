@@ -27,7 +27,7 @@ adversarial **Inquisitor Doctrine ("Presumption of Theater")** in
    traceability (`gh issue view <N>`) alongside the Dart, package, and 13-angle
    defect standards in [`RUBRIC.md`](RUBRIC.md).
 3. **Adversarial Inquisitor Gating & Clickable Permalinks**: Filters every
-   candidate finding through the Five Inquisitorial Filters in
+   candidate finding through the Six Inquisitorial Filters in
    [`RUBRIC.md`](RUBRIC.md) and links directly to GitHub source lines
    (`https://github.com/<owner>/<repo>/blob/<sha>/<file>#L<start>-L<end>`).
 4. **2-Tier Ownership Action Gate (`OQ1`)**: Adapts `ask_question` defaults
