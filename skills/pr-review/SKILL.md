@@ -11,10 +11,9 @@ key_features:
 
 # GitHub PR Reviewer (`/pr-review`)
 
-A disciplined, senior-grade code reviewer for GitHub Pull Requests and local Git
-branches. Powered by the 13-angle evaluation rubric and the adversarial
-**Inquisitor Doctrine ("Presumption of Theater")** in [`RUBRIC.md`](RUBRIC.md)
-to purge hallucinatory AI fluff, pedantic theater, and unverified assumptions.
+Reviews GitHub Pull Requests and local Git branches with the 13-angle rubric and
+adversarial **Inquisitor Doctrine ("Presumption of Theater")** in
+[`RUBRIC.md`](RUBRIC.md).
 
 ---
 
@@ -225,10 +224,8 @@ Present the `ask_question` gate tailored to the Ownership Tier (`OQ1`) and
 **Outbound Posting Guardrails (When Option
 `"Select findings to post inline to GitHub"` Is Chosen)**:
 
-- **Empirical Pre-Post Gate**: Never offer or post inline review comments to
-  GitHub until local tests (`dart test` / `kscripts pr-check` on Tier 1) or live
-  CI check runs (`gh pr checks <PR>` on Tier 2) have been inspected and confirm
-  the finding is not a false positive.
+- **Empirical Pre-Post Gate**: Offer and post only findings that passed the Step
+  3 empirical check (local tests on Tier 1, live CI checks on Tier 2).
 - **Mandatory Diff-Hunk `line` & `start_line` Check (`HTTP 422` Prevention)**:
   Because Step 2 inspects complete files (`view_file`), a finding may target
   lines outside a modified `@@ -a,b +c,d @@` hunk. GitHub's REST API resolves
@@ -249,6 +246,5 @@ Present the `ask_question` gate tailored to the Ownership Tier (`OQ1`) and
   only the `Outbound Inline Comment` prose (`<= 50 words`) and any `suggestion`
   block, keeping `Internal Proof` traces and severity badges (`🚨`, `💡`) in the
   local report artifact.
-- **Keep Top-Level Review Body Minimal**: Set the top-level GitHub review `body`
-  to `""` when all posted comments are in-hunk inline comments, populating
-  `body` only when routing an out-of-hunk note or a user-requested summary lead.
+- **Keep Top-Level Review Body Minimal**: Set the GitHub review `body` to `""`
+  unless routing an out-of-hunk note or a user-requested summary lead.
