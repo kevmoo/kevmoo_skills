@@ -17,6 +17,10 @@ reviewer theater and LLM noise.
 
 - Check removed invariants, error branches, cleanups (streams, timers, handles),
   or premature fallback deletions breaking untouched callers.
+- **Inverse of Added Behavior**: For each behavior the diff adds, name its
+  inverse (input deleted, flag switched back, object disposed mid-`await`,
+  empty, duplicate, or CRLF input) and confirm the code handles it; add a test
+  only when that check finds a real failure.
 - **Reflection-Based Drift Tests (`dart:mirrors` Removal)**: When removing
   `dart:mirrors` drift tests (e.g., `Object` or SDK mixin members), migrate to
   static `package:analyzer` (`AnalysisContextCollection`) when `analyzer` is
@@ -31,6 +35,9 @@ reviewer theater and LLM noise.
 
 - Verify updated signatures, interfaces, and test-fixture mocks across all call
   sites.
+- **Other Readers of Changed Data**: When the diff changes what a file, key, or
+  format contains, search for every other reader and for earlier changes to it
+  (`git log -S <symbol>`) before scoping the fix to one consumer.
 - Confirm entrypoints (`index.ts`, `__init__.py`, `mod.rs`, Dart
   `lib/<pkg>.dart`) avoid leaking internal symbols and follow Angle 9
   (`dart-complexity-and-helpers`).
@@ -168,6 +175,10 @@ in the diff as **`[BLOCKING]`** (`CHANGES_REQUESTED`), and pre-existing ones as
   discovered `*_test.dart` files into one web entrypoint before evaluating
   `@TestOn('vm')`. Isolate `dart:io`/ `dart:ffi` tests by directory (`test/vm/`
   vs. `test/web/`) or conditional imports.
+- **Fixtures From the Real Producer**: Take fixture names and shapes from the
+  real producer's output (run the generator, compiler, or runtime once) rather
+  than hand-written guesses, and flag doubles that bypass the behavior under
+  test.
 - **Fixture Variable Shadowing**: In refactored test blocks, flag local
   `final server = ...` / `var client = ...` declarations shadowing suite `setUp`
   variables needed by `tearDown`.
