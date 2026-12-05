@@ -33,10 +33,9 @@
     },
     {
       "title": "Code & Data",
-      "description": "Skills for Dart code modernization, semantic code navigation, local DuckDB SQL analytics, and Markdown line-length formatting.",
+      "description": "Skills for Dart code modernization, local DuckDB SQL analytics, and Markdown line-length formatting.",
       "skills": [
         "dart-cleanup",
-        "sem-cli",
         "duckdb",
         "markdown-long-lines"
       ]
