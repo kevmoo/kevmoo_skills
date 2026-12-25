@@ -439,7 +439,7 @@ def apply_safety_floors(
     if verdict not in VALID_REVIEW_VERDICTS:
         verdict = "STAGE1_DEMOTED"
 
-    if triage_class in NON_CODE_CLASSES:
+    if depth_reached == "shallow" or triage_class in NON_CODE_CLASSES:
         difficulty = "N/A"
 
     repro_valid = (
@@ -494,28 +494,40 @@ def fetch_github_issues(
     repo: str,
     *,
     labels: list[str],
-    query: str,
-    limit: int,
+    exclude_labels: list[str] | None = None,
+    queries: list[str] | None = None,
+    limit: int = 0,
 ) -> list[dict[str, Any]]:
-    """Fetches open GitHub issues via REST core or search when a text query is given."""
-    if query:
-        q_parts = [f"repo:{repo}", "is:issue", "is:open", query]
-        q_parts.extend(f'label:"{lb}"' for lb in labels)
-        cmd = [
-            "gh",
-            "api",
-            "search/issues",
-            "-X",
-            "GET",
-            "-f",
-            f"q={' '.join(q_parts)}",
-            "-f",
-            f"per_page={min(100, limit or 100)}",
-        ]
-        rc, out, err, _ = run_cmd(cmd, timeout=60)
-        if rc != 0:
-            raise RuntimeError(f"gh api search/issues failed: {err.strip()}")
-        raw_items = json.loads(out or "{}").get("items") or []
+    """Fetches open GitHub issues via REST core or unioned search queries."""
+    excl = {lb.lower() for lb in (exclude_labels or [])}
+    active_queries = [q.strip() for q in (queries or []) if q and q.strip()]
+    raw_by_num: dict[int, dict[str, Any]] = {}
+    if active_queries:
+        for query in active_queries:
+            q_parts = [f"repo:{repo}", "is:issue", "is:open", query]
+            q_parts.extend(f'label:"{lb}"' for lb in labels)
+            q_parts.extend(f'-label:"{lb}"' for lb in (exclude_labels or []))
+            cmd = [
+                "gh",
+                "api",
+                "--paginate",
+                "--slurp",
+                "search/issues",
+                "-X",
+                "GET",
+                "-f",
+                f"q={' '.join(q_parts)}",
+                "-f",
+                "per_page=100",
+            ]
+            rc, out, err, _ = run_cmd(cmd, timeout=90)
+            if rc != 0:
+                raise RuntimeError(f"gh api search/issues failed: {err.strip()}")
+            pages = json.loads(out or "[]")
+            for page in pages if isinstance(pages, list) else [pages]:
+                for item in page.get("items") or [] if isinstance(page, dict) else []:
+                    raw_by_num[int(item["number"])] = item
+        raw_items = [raw_by_num[n] for n in sorted(raw_by_num, reverse=True)]
     else:
         endpoint = f"repos/{repo}/issues?state=open&per_page=100"
         if labels:
@@ -530,9 +542,14 @@ def fetch_github_issues(
             for item in (page if isinstance(page, list) else [page])
             if "pull_request" not in item
         ]
+    normalized = [_normalize_issue(it) for it in raw_items]
+    if excl:
+        normalized = [
+            it for it in normalized if not any(lb.lower() in excl for lb in it["labels"])
+        ]
     if limit > 0:
-        raw_items = raw_items[:limit]
-    return [_normalize_issue(it) for it in raw_items]
+        normalized = normalized[:limit]
+    return normalized
 
 
 def _normalize_issue(it: dict[str, Any]) -> dict[str, Any]:
@@ -857,6 +874,7 @@ MAX_CONCURRENCY = max(1, min(6, int(args.get("max_concurrency") or 4)))
 MODEL = str(args.get("model") or "flash")
 REVIEW_MODEL = str(args.get("review_model") or "flash")
 MEMORY_MAX = str(args.get("memory_max") or "8G")
+EXTRA_INSTRUCTIONS = str(args.get("extra_instructions") or "").strip()
 MAX_SECONDS = int(args.get("max_seconds") or 1800)
 
 
@@ -1025,10 +1043,12 @@ async def run_sweep(scope: Any) -> dict[str, Any]:
         else:
             repro_hint = "GROUNDED MODE: Inspect pinned repo source read-only and cite verbatim >=10-char file:line quotes. Do NOT run builds/repros (`repro_cmd: []`).\\n"
 
+        extra_block = f"DOMAIN TRIAGE CONTEXT:\\n{{EXTRA_INSTRUCTIONS}}\\n\\n" if EXTRA_INSTRUCTIONS else ""
         solve_prompt = (
             f"Read-only triage for {{REPO}} #{{num}} at depth={{depth_target}}.\\n"
             f"Repo dir (read-only): {{REPO_DIR or '(none - shallow mode)'}}\\n"
             f"{{repro_hint}}"
+            f"{{extra_block}}"
             "Inspect image_urls if present before returning needs_info. "
             "Record explicit checked, not_checked, and still_unknown lists.\\n\\n"
             + bundle["result"]["shielded_bundle"]
@@ -1058,6 +1078,7 @@ async def run_sweep(scope: Any) -> dict[str, Any]:
         rev_claims = {{k: sol[k] for k in sol if k not in ("tldr",)}}
         rev_prompt = (
             f"Blind verifier for {{REPO}} #{{num}} (depth={{depth_target}}).\\n"
+            f"{{extra_block}}"
             "Audit objective claims against the issue, citation_check, and repro_check. "
             "Use STAGE1_CONFIRMED, STAGE1_DEMOTED, STAGE1_OVERRIDDEN, or NEEDS_HUMAN.\\n\\n"
             f"CLAIMS:\\n{{json.dumps(rev_claims, indent=1)}}\\n\\n"
@@ -1093,7 +1114,13 @@ print(json.dumps(result, indent=2))
 
 
 def _cmd_profile(args: argparse.Namespace) -> dict[str, Any]:
-    issues = fetch_github_issues(args.repo, labels=args.label, query=args.query, limit=args.limit)
+    issues = fetch_github_issues(
+        args.repo,
+        labels=args.label,
+        exclude_labels=args.exclude_label,
+        queries=args.query,
+        limit=args.limit,
+    )
     prs = fetch_open_prs(args.repo, limit=50)
     return summarize_profile(args.repo, issues, prs)
 
@@ -1103,7 +1130,13 @@ def _cmd_hydrate(args: argparse.Namespace) -> dict[str, Any]:
     conn = init_db(run_dir)
     repo_dir = pathlib.Path(args.repo_dir) if args.repo_dir else None
     git_ctx = get_git_context(repo_dir)
-    issues = fetch_github_issues(args.repo, labels=args.label, query=args.query, limit=args.limit)
+    issues = fetch_github_issues(
+        args.repo,
+        labels=args.label,
+        exclude_labels=args.exclude_label,
+        queries=args.query,
+        limit=args.limit,
+    )
     open_prs = fetch_open_prs(args.repo, limit=50)
     stamp = now_utc().isoformat()
     for it in issues:
@@ -1501,7 +1534,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_prof = sub.add_parser("profile", help="Profile backlog counts, age, and label gaps.")
     p_prof.add_argument("--repo", required=True)
     p_prof.add_argument("--label", action="append", default=[])
-    p_prof.add_argument("--query", default="")
+    p_prof.add_argument("--exclude-label", action="append", default=[])
+    p_prof.add_argument("--query", action="append", default=[])
     p_prof.add_argument("--limit", type=int, default=0)
 
     p_hyd = sub.add_parser("hydrate", help="Hydrate open issues and repo context into state.db.")
@@ -1509,7 +1543,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_hyd.add_argument("--repo", required=True)
     p_hyd.add_argument("--repo-dir", default="")
     p_hyd.add_argument("--label", action="append", default=[])
-    p_hyd.add_argument("--query", default="")
+    p_hyd.add_argument("--exclude-label", action="append", default=[])
+    p_hyd.add_argument("--query", action="append", default=[])
     p_hyd.add_argument("--limit", type=int, default=0)
     p_hyd.add_argument("--depth", choices=VALID_DEPTHS, default="auto")
 
