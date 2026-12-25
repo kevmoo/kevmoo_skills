@@ -24,8 +24,9 @@
     },
     {
       "title": "Review & Git",
-      "description": "Skills for adversarial pull request reviews, sibling Git worktree creation, and Gerrit stacked changelist workflows.",
+      "description": "Skills for adversarial pull request reviews, resumable issue and PR backlog triage, sibling Git worktree creation, and Gerrit stacked changelist workflows.",
       "skills": [
+        "backlog-triage",
         "pr-review",
         "new-worktree",
         "gerrit-stacked-cls"
