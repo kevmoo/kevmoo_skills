@@ -77,9 +77,7 @@ class DepthDialAndPoolTest(unittest.TestCase):
         self.assertEqual(
             bt.recommend_item_depth(issue, {"kind_guess": "bug"}, "grounded"), "grounded"
         )
-        self.assertEqual(
-            bt.recommend_item_depth(issue, {"kind_guess": "obsolete"}, "deep"), "deep"
-        )
+        self.assertEqual(bt.recommend_item_depth(issue, {"kind_guess": "obsolete"}, "deep"), "deep")
 
     def test_auto_depth_routes_by_issue_signal(self) -> None:
         umbrella = {"title": "☂️ Harden Wasm", "thumbs_up": 5, "body": ""}
@@ -99,7 +97,7 @@ class DepthDialAndPoolTest(unittest.TestCase):
         )
 
     def test_build_pool_reserves_explore_stratum_deterministically(self) -> None:
-        now = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
+        now = dt.datetime(2026, 12, 24, tzinfo=dt.UTC)
         issues = [
             {
                 "number": n,
@@ -223,11 +221,81 @@ class OracleAndSafetyFloorTest(unittest.TestCase):
         self.assertEqual(static_fixed["review"]["verdict"], "NEEDS_HUMAN")
         self.assertEqual(static_fixed["review"]["final_confidence"], 0.5)
 
+    def test_safety_floors_force_na_for_all_classes_in_shallow_mode(self) -> None:
+        for triage_class in ("bug", "enhancement"):
+            rec = bt.apply_safety_floors(
+                {
+                    "solve": {"triage_class": triage_class, "difficulty": "EASY"},
+                    "review": {
+                        "verdict": "STAGE1_CONFIRMED",
+                        "final_triage_class": triage_class,
+                        "final_difficulty": "EASY",
+                        "final_confidence": 0.85,
+                    },
+                },
+                depth_reached="shallow",
+            )
+            self.assertEqual(rec["review"]["final_difficulty"], "N/A")
+
+    def test_fetch_github_issues_unions_queries_and_excludes_labels(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run_cmd(cmd: list[str], **_kwargs):
+            calls.append(cmd)
+            if len(calls) == 1:
+                pages = [
+                    {
+                        "items": [
+                            {
+                                "number": 10,
+                                "title": "HTML issue",
+                                "labels": [{"name": "platform-web"}],
+                            },
+                            {
+                                "number": 11,
+                                "title": "CanvasKit issue",
+                                "labels": [{"name": "platform-web"}, {"name": "e: web_canvaskit"}],
+                            },
+                        ]
+                    }
+                ]
+            else:
+                pages = [
+                    {
+                        "items": [
+                            {
+                                "number": 10,
+                                "title": "HTML issue",
+                                "labels": [{"name": "platform-web"}],
+                            },
+                            {
+                                "number": 12,
+                                "title": "Web renderer flag",
+                                "labels": [{"name": "platform-web"}],
+                            },
+                        ]
+                    }
+                ]
+            return 0, json.dumps(pages), "", False
+
+        with mock.patch.object(bt, "run_cmd", side_effect=fake_run_cmd):
+            items = bt.fetch_github_issues(
+                "flutter/flutter",
+                labels=["platform-web"],
+                exclude_labels=["E: Web_CanvasKit"],
+                queries=['"html renderer"', '"web-renderer=html"'],
+            )
+        self.assertEqual([it["number"] for it in items], [12, 10])
+        self.assertEqual(len(calls), 2)
+        self.assertIn("--paginate", calls[0])
+        self.assertIn("--slurp", calls[0])
+        self.assertTrue(any('-label:"E: Web_CanvasKit"' in arg for arg in calls[0]))
+
     def test_archive_stale_artifact_renames_existing_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = pathlib.Path(tmp) / "record.json"
             p.write_text('{"old": true}', encoding="utf-8")
-            now = dt.datetime(2026, 12, 24, 12, 0, 0, tzinfo=dt.timezone.utc)
+            now = dt.datetime(2026, 12, 24, 12, 0, 0, tzinfo=dt.UTC)
             stale = bt.archive_stale_artifact(p, now=now)
             self.assertIsNotNone(stale)
             self.assertFalse(p.exists())
@@ -303,6 +371,7 @@ class CliRoundtripTest(unittest.TestCase):
             self.assertIn("with_budget", wf_text)
             self.assertIn("verify-repro", wf_text)
             self.assertIn("NOT_ATTEMPTED_SHALLOW", wf_text)
+            self.assertIn("EXTRA_INSTRUCTIONS", wf_text)
             self.assertIn('"--mode",\n                        "prep"', wf_text)
 
             prep_payload = [{"issue_number": 60943, "kind_guess": "roadmap_umbrella"}]

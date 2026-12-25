@@ -4,12 +4,13 @@ Strictly read-only on GitHub and the source repository. Manages SQLite WAL
 state, prompt-injection shielding, secret redaction, tiered depth routing
 (`shallow`, `grounded`, `deep`, `auto`), disk-verified citations, cgroup-capped
 repro verification, safety floors, atomic stale archival, CSP-hardened HTML
-rendering, and Jetski `run_workflow` script generation.
+rendering, and `run_workflow` script generation.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import hashlib
 import html
@@ -92,7 +93,7 @@ STALE_DAYS = 180
 
 def now_utc() -> dt.datetime:
     """Returns the current timezone-aware UTC timestamp."""
-    return dt.datetime.now(dt.timezone.utc)
+    return dt.datetime.now(dt.UTC)
 
 
 def shield(tag: str, text: str) -> str:
@@ -149,10 +150,8 @@ def run_cmd(
         out, err = proc.communicate(timeout=timeout)
         return proc.returncode, out or "", err or "", False
     except subprocess.TimeoutExpired:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         out, err = proc.communicate()
         return 124, out or "", (err or "") + f"\n[TIMEOUT after {timeout}s]", True
 
@@ -160,10 +159,8 @@ def run_cmd(
 def ensure_private_dir(path: pathlib.Path) -> None:
     """Creates a directory with owner-only 0700 permissions where supported."""
     path.mkdir(parents=True, exist_ok=True)
-    try:
+    with contextlib.suppress(OSError):
         os.chmod(path, 0o700)
-    except OSError:
-        pass
 
 
 def init_db(run_dir: pathlib.Path) -> sqlite3.Connection:
@@ -215,10 +212,8 @@ def init_db(run_dir: pathlib.Path) -> sqlite3.Connection:
         """
     )
     conn.commit()
-    try:
+    with contextlib.suppress(OSError):
         os.chmod(db_path, 0o600)
-    except OSError:
-        pass
     return conn
 
 
@@ -544,9 +539,7 @@ def fetch_github_issues(
         ]
     normalized = [_normalize_issue(it) for it in raw_items]
     if excl:
-        normalized = [
-            it for it in normalized if not any(lb.lower() in excl for lb in it["labels"])
-        ]
+        normalized = [it for it in normalized if not any(lb.lower() in excl for lb in it["labels"])]
     if limit > 0:
         normalized = normalized[:limit]
     return normalized
@@ -620,9 +613,7 @@ def get_git_context(repo_dir: pathlib.Path | None) -> dict[str, str]:
     rc_log, commits, _, _ = run_cmd(
         ["git", "log", "-n", "25", "--oneline"], cwd=repo_dir, timeout=15
     )
-    rc_tags, tags_out, _, _ = run_cmd(
-        ["git", "tag", "--sort=-v:refname"], cwd=repo_dir, timeout=15
-    )
+    rc_tags, tags_out, _, _ = run_cmd(["git", "tag", "--sort=-v:refname"], cwd=repo_dir, timeout=15)
     latest_tag = ""
     if rc_tags == 0:
         semver_re = re.compile(r"^v?\d+\.\d+\.\d+(?:[-+].+)?$")
@@ -730,28 +721,57 @@ def render_html(conn: sqlite3.Connection, html_path: pathlib.Path) -> dict[str, 
 def _build_html_document(repo: str, safe_meta: str, safe_json: str) -> str:
     """Returns the CSP-hardened static HTML document string."""
     title = html.escape(repo)
+    csp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';"
+    class_options = "".join(f"<option>{c}</option>" for c in VALID_TRIAGE_CLASSES)
+    verdict_options = "".join(f"<option>{v}</option>" for v in (*VALID_REVIEW_VERDICTS, "ERROR"))
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="{csp}">
 <title>{title} Backlog Triage Explorer</title>
 <style>
-  :root {{ --bg:#0f1419; --card:#171f27; --border:#2a3542; --fg:#e6edf3; --muted:#93a4b7;
-           --easy:#1f6f43; --med:#8a5a00; --hard:#8c2d2d; --accent:#4ea1ff; }}
-  body {{ font-family: system-ui, sans-serif; background:var(--bg); color:var(--fg); margin:0; padding:20px; line-height:1.45; }}
+  :root {{
+    --bg:#0f1419; --card:#171f27; --border:#2a3542; --fg:#e6edf3; --muted:#93a4b7;
+    --easy:#1f6f43; --med:#8a5a00; --hard:#8c2d2d; --accent:#4ea1ff;
+  }}
+  body {{
+    font-family: system-ui, sans-serif; background:var(--bg); color:var(--fg);
+    margin:0; padding:20px; line-height:1.45;
+  }}
   h1 {{ margin:0 0 6px; font-size:22px; }}
   .sub, .muted {{ color:var(--muted); font-size:12px; margin-bottom:10px; }}
-  .stats, .controls, .row {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }}
-  .stat {{ background:var(--card); border:1px solid var(--border); border-radius:8px; padding:8px 12px; min-width:96px; }}
+  .stats, .controls, .row {{
+    display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px;
+  }}
+  .stat {{
+    background:var(--card); border:1px solid var(--border); border-radius:8px;
+    padding:8px 12px; min-width:96px;
+  }}
   .stat b {{ display:block; font-size:18px; }}
-  select, input {{ background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:6px 10px; }}
-  .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; margin-bottom:10px; }}
-  .badge {{ font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:#263241; }}
-  .EASY {{ background:var(--easy); }} .MEDIUM {{ background:var(--med); }} .HARD {{ background:var(--hard); }}
-  .STAGE1_CONFIRMED {{ background:#1f5f6f; }} .STAGE1_DEMOTED {{ background:#7c4d00; }} .STAGE1_OVERRIDDEN {{ background:#7a1f1f; }}
+  select, input {{
+    background:var(--card); color:var(--fg); border:1px solid var(--border);
+    border-radius:6px; padding:6px 10px;
+  }}
+  .card {{
+    background:var(--card); border:1px solid var(--border);
+    border-radius:10px; padding:14px; margin-bottom:10px;
+  }}
+  .badge {{
+    font-size:11px; font-weight:600; padding:2px 8px;
+    border-radius:999px; background:#263241;
+  }}
+  .EASY {{ background:var(--easy); }}
+  .MEDIUM {{ background:var(--med); }}
+  .HARD {{ background:var(--hard); }}
+  .STAGE1_CONFIRMED {{ background:#1f5f6f; }}
+  .STAGE1_DEMOTED {{ background:#7c4d00; }}
+  .STAGE1_OVERRIDDEN {{ background:#7a1f1f; }}
   a {{ color:var(--accent); text-decoration:none; }}
-  pre {{ background:#0a0e13; border:1px solid var(--border); border-radius:6px; padding:10px; overflow:auto; max-height:320px; font-size:12px; white-space:pre-wrap; }}
+  pre {{
+    background:#0a0e13; border:1px solid var(--border); border-radius:6px;
+    padding:10px; overflow:auto; max-height:320px; font-size:12px; white-space:pre-wrap;
+  }}
 </style>
 </head>
 <body>
@@ -759,10 +779,16 @@ def _build_html_document(repo: str, safe_meta: str, safe_json: str) -> str:
 <div class="sub" id="meta"></div>
 <div class="stats" id="stats"></div>
 <div class="controls">
-  <select id="fDepth"><option value="">All depths</option><option>shallow</option><option>grounded</option><option>deep</option></select>
-  <select id="fDiff"><option value="">All difficulties</option><option>EASY</option><option>MEDIUM</option><option>HARD</option><option>N/A</option></select>
-  <select id="fClass"><option value="">All classes</option><option>bug</option><option>obsolete</option><option>already_fixed</option><option>open_pr</option><option>wai</option><option>question</option><option>needs_info</option><option>duplicate</option><option>enhancement</option><option>roadmap_umbrella</option><option>cross_repo_linked</option><option>conflict_pair</option><option>needs_label</option></select>
-  <select id="fVerdict"><option value="">All verdicts</option><option>STAGE1_CONFIRMED</option><option>STAGE1_DEMOTED</option><option>STAGE1_OVERRIDDEN</option><option>NEEDS_HUMAN</option><option>ERROR</option></select>
+  <select id="fDepth">
+    <option value="">All depths</option>
+    <option>shallow</option><option>grounded</option><option>deep</option>
+  </select>
+  <select id="fDiff">
+    <option value="">All difficulties</option>
+    <option>EASY</option><option>MEDIUM</option><option>HARD</option><option>N/A</option>
+  </select>
+  <select id="fClass"><option value="">All classes</option>{class_options}</select>
+  <select id="fVerdict"><option value="">All verdicts</option>{verdict_options}</select>
   <input id="fSearch" type="search" placeholder="Search title / RCA / files..." size="28">
 </div>
 <div id="list"></div>
@@ -770,7 +796,8 @@ def _build_html_document(repo: str, safe_meta: str, safe_json: str) -> str:
 const META = {safe_meta};
 const DATA = {safe_json};
 document.getElementById('meta').textContent =
-  `Pinned SHA: ${{META.pinned_sha}} | Generated: ${{META.generated_at}} | Analyzed: ${{META.total}} issues (read-only)`;
+  `Pinned SHA: ${{META.pinned_sha}} | Generated: ${{META.generated_at}} ` +
+  `| Analyzed: ${{META.total}} issues (read-only)`;
 function el(tag, attrs, text) {{
   const n = document.createElement(tag);
   if (attrs) for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
@@ -792,7 +819,11 @@ function render() {{
   }}
   const stats = document.getElementById('stats');
   stats.textContent = '';
-  for (const [k, v] of [['Analyzed', counts.total], ['shallow', counts.shallow], ['grounded', counts.grounded], ['deep', counts.deep], ['EASY', counts.EASY], ['Authentic Repro', counts.repro]]) {{
+  const statPairs = [
+    ['Analyzed', counts.total], ['shallow', counts.shallow], ['grounded', counts.grounded],
+    ['deep', counts.deep], ['EASY', counts.EASY], ['Authentic Repro', counts.repro],
+  ];
+  for (const [k, v] of statPairs) {{
     const box = el('div', {{class: 'stat'}});
     box.appendChild(el('b', null, String(v)));
     box.appendChild(el('span', {{class: 'muted'}}, k));
@@ -810,7 +841,10 @@ function render() {{
     if (df && diff !== df) return false;
     if (cl && cls !== cl) return false;
     if (vd && verd !== vd) return false;
-    if (q && !JSON.stringify([x.issue_number, x.title, sol.root_cause, sol.tldr, rev.reviewer_notes]).toLowerCase().includes(q)) return false;
+    const hay = JSON.stringify([
+      x.issue_number, x.title, sol.root_cause, sol.tldr, rev.reviewer_notes,
+    ]).toLowerCase();
+    if (q && !hay.includes(q)) return false;
     return true;
   }});
   for (const x of filtered) {{
@@ -824,17 +858,29 @@ function render() {{
     const conf = Math.round((rev.final_confidence ?? sol.confidence ?? 0) * 100);
     const card = el('div', {{class: 'card'}});
     const row = el('div', {{class: 'row'}});
-    row.appendChild(el('a', {{href: x.html_url || '#', target: '_blank', rel: 'noopener'}}, `#${{x.issue_number}} - ${{x.title || ''}}`));
+    const linkAttrs = {{href: x.html_url || '#', target: '_blank', rel: 'noopener'}};
+    row.appendChild(el('a', linkAttrs, `#${{x.issue_number}} - ${{x.title || ''}}`));
     row.appendChild(el('span', {{class: 'badge'}}, `depth:${{x._depth_reached || 'shallow'}}`));
     row.appendChild(el('span', {{class: `badge ${{diff}}`}}, diff));
     row.appendChild(el('span', {{class: 'badge'}}, cls));
     row.appendChild(el('span', {{class: `badge ${{verd}}`}}, `${{verd}} (${{conf}}%)`));
     card.appendChild(row);
     card.appendChild(el('div', null, sol.tldr || x.error || ''));
-    card.appendChild(el('div', {{class: 'muted'}}, `Cites: ${{cit.citations_verified ?? 0}}/${{cit.citations_checked ?? 0}} | Repro exit: ${{rep.repro_exit_code ?? 'n/a'}} (auth=${{rev.repro_is_authentic ?? false}}) | Checked: ${{(sol.checked || []).length}} | Not checked: ${{(sol.not_checked || []).length}}`));
+    const metaLine =
+      `Cites: ${{cit.citations_verified ?? 0}}/${{cit.citations_checked ?? 0}} ` +
+      `| Repro exit: ${{rep.repro_exit_code ?? 'n/a'}} ` +
+      `(auth=${{rev.repro_is_authentic ?? false}}) ` +
+      `| Checked: ${{(sol.checked || []).length}} ` +
+      `| Not checked: ${{(sol.not_checked || []).length}}`;
+    card.appendChild(el('div', {{class: 'muted'}}, metaLine));
     const det = el('details');
     det.appendChild(el('summary', null, 'Inspect evidence, epistemic ledger & verifier notes'));
-    det.appendChild(el('pre', null, JSON.stringify({{root_cause: sol.root_cause, checked: sol.checked, not_checked: sol.not_checked, still_unknown: sol.still_unknown, demotion_reasons: rev.demotion_reasons, reviewer_notes: rev.reviewer_notes, repro_output_tail: rep.repro_output_tail}}, null, 2)));
+    const detailObj = {{
+      root_cause: sol.root_cause, checked: sol.checked, not_checked: sol.not_checked,
+      still_unknown: sol.still_unknown, demotion_reasons: rev.demotion_reasons,
+      reviewer_notes: rev.reviewer_notes, repro_output_tail: rep.repro_output_tail,
+    }};
+    det.appendChild(el('pre', null, JSON.stringify(detailObj, null, 2)));
     card.appendChild(det);
     list.appendChild(card);
   }}
@@ -851,8 +897,8 @@ render();
 
 
 def build_workflow_script(core_script: pathlib.Path, run_dir: pathlib.Path) -> str:
-    """Builds a ready-to-run Jetski run_workflow driver delegating logic to backlog_triage.py."""
-    return f'''"""Generated Jetski run_workflow driver for backlog-triage (strictly read-only)."""
+    """Builds a ready-to-run run_workflow driver delegating logic to backlog_triage.py."""
+    return f'''"""Generated run_workflow driver for backlog-triage (strictly read-only)."""
 # pylint: disable=undefined-variable,top-level-await
 
 import asyncio
@@ -929,14 +975,20 @@ SOLVE_SCHEMA = {{
         "repro_cmd": {{
             "type": "array",
             "items": {{"type": "string"}},
-            "description": "Exact command args to run inside repro_dir to reproduce (exit != 0), or [] if none",
+            "description": (
+                "Exact argv list to run in repro_dir to reproduce (exit != 0), or []"
+            ),
         }},
         "root_cause": {{"type": "string"}},
         "verbatim_citations": {{
             "type": "array",
             "items": {{
                 "type": "object",
-                "properties": {{"file": {{"type": "string"}}, "line": {{"type": "integer"}}, "quote": {{"type": "string"}}}},
+                "properties": {{
+                    "file": {{"type": "string"}},
+                    "line": {{"type": "integer"}},
+                    "quote": {{"type": "string"}},
+                }},
                 "required": ["file", "line", "quote"],
             }},
         }},
@@ -959,7 +1011,15 @@ REVIEW_SCHEMA = {{
     "type": "object",
     "properties": {{
         "issue_number": {{"type": "integer"}},
-        "verdict": {{"type": "string", "enum": ["STAGE1_CONFIRMED", "STAGE1_DEMOTED", "STAGE1_OVERRIDDEN", "NEEDS_HUMAN"]}},
+        "verdict": {{
+            "type": "string",
+            "enum": [
+                "STAGE1_CONFIRMED",
+                "STAGE1_DEMOTED",
+                "STAGE1_OVERRIDDEN",
+                "NEEDS_HUMAN",
+            ],
+        }},
         "final_triage_class": {{"type": "string", "enum": {list(VALID_TRIAGE_CLASSES)!r}}},
         "final_repro_status": {{"type": "string", "enum": {list(VALID_REPRO_STATUSES)!r}}},
         "repro_is_authentic": {{"type": "boolean"}},
@@ -1002,14 +1062,21 @@ async def run_sweep(scope: Any) -> dict[str, Any]:
                 for it in chunk
             ]
             prep_prompt = (
-                f"Fast zero-tool intake classification for {{REPO}}. Do NOT run commands or read files.\\n"
+                f"Fast zero-tool intake classification for {{REPO}}. "
+                "Do NOT run commands or read files.\\n"
                 "Return a JSON array with exactly one object per issue_number.\\n\\n"
                 + "\\n\\n---\\n\\n".join(bundles)
             )
             prep_rows = await adv_agent(
-                prep_prompt, PREP_SCHEMA, role=f"PREP ({{len(chunk)}} issues)", model=MODEL, timeout=180
+                prep_prompt,
+                PREP_SCHEMA,
+                role=f"PREP ({{len(chunk)}} issues)",
+                model=MODEL,
+                timeout=180,
             )
-            await asyncio.to_thread(call_core, "save-prep", "--dir", RUN_DIR, stdin_json=prep_rows)
+            await asyncio.to_thread(
+                call_core, "save-prep", "--dir", RUN_DIR, stdin_json=prep_rows
+            )
         sel = await asyncio.to_thread(
             call_core, "select", "--dir", RUN_DIR, "--sample", str(SAMPLE), "--depth", DEPTH
         )
@@ -1020,30 +1087,48 @@ async def run_sweep(scope: Any) -> dict[str, Any]:
         issue_flags = []
         for it in todo:
             issue_flags.extend(["--issue", str(it["issue_number"])])
-        await asyncio.to_thread(call_core, "fetch-comments", "--dir", RUN_DIR, "--repo", REPO, *issue_flags)
+        await asyncio.to_thread(
+            call_core, "fetch-comments", "--dir", RUN_DIR, "--repo", REPO, *issue_flags
+        )
 
     phase(f"Investigate & blind review ({{len(todo)}} issues)")
 
     async def handle_one(item: dict[str, Any]) -> dict[str, Any]:
         num = item["issue_number"]
         depth_target = item["depth_target"]
-        bundle = await asyncio.to_thread(call_core, "bundle", "--dir", RUN_DIR, "--issue", str(num))
+        bundle = await asyncio.to_thread(
+            call_core, "bundle", "--dir", RUN_DIR, "--issue", str(num)
+        )
         repro_dir = pathlib.Path(RUN_DIR) / "artifacts" / str(num) / "repro"
         repro_hint = ""
         if depth_target == "deep":
             repro_dir.mkdir(parents=True, exist_ok=True)
             repro_hint = (
-                f"DEEP REPRO DIR: {{repro_dir}} (write standalone repro files ONLY here, never edit {{REPO_DIR}}).\\n"
-                "If this is a concrete bug you can reproduce locally (e.g. dart compile wasm + d8, or dart test), "
-                "write a minimal repro in DEEP REPRO DIR that exits NON-ZERO when the bug reproduces, test it, "
-                "and return the exact argv list in `repro_cmd` (e.g. ['bash', 'repro.sh']). Otherwise set `repro_cmd: []`.\\n"
+                f"DEEP REPRO DIR: {{repro_dir}} "
+                f"(write standalone repro files ONLY here, never edit {{REPO_DIR}}).\\n"
+                "If this is a concrete bug you can reproduce locally "
+                "(e.g. dart compile wasm + d8, or dart test), "
+                "write a minimal repro in DEEP REPRO DIR that exits NON-ZERO "
+                "when the bug reproduces, test it, and return the exact argv list "
+                "in `repro_cmd` (e.g. ['bash', 'repro.sh']). "
+                "Otherwise set `repro_cmd: []`.\\n"
             )
         elif depth_target == "shallow":
-            repro_hint = "SHALLOW MODE: Do NOT run shell commands or inspect local repo files. Set `verbatim_citations: []` and `repro_cmd: []`.\\n"
+            repro_hint = (
+                "SHALLOW MODE: Do NOT run shell commands or inspect local repo files. "
+                "Set `verbatim_citations: []` and `repro_cmd: []`.\\n"
+            )
         else:
-            repro_hint = "GROUNDED MODE: Inspect pinned repo source read-only and cite verbatim >=10-char file:line quotes. Do NOT run builds/repros (`repro_cmd: []`).\\n"
+            repro_hint = (
+                "GROUNDED MODE: Inspect pinned repo source read-only and cite verbatim "
+                ">=10-char file:line quotes. Do NOT run builds/repros (`repro_cmd: []`).\\n"
+            )
 
-        extra_block = f"DOMAIN TRIAGE CONTEXT:\\n{{EXTRA_INSTRUCTIONS}}\\n\\n" if EXTRA_INSTRUCTIONS else ""
+        extra_block = (
+            f"DOMAIN TRIAGE CONTEXT:\\n{{EXTRA_INSTRUCTIONS}}\\n\\n"
+            if EXTRA_INSTRUCTIONS
+            else ""
+        )
         solve_prompt = (
             f"Read-only triage for {{REPO}} #{{num}} at depth={{depth_target}}.\\n"
             f"Repo dir (read-only): {{REPO_DIR or '(none - shallow mode)'}}\\n"
@@ -1053,12 +1138,22 @@ async def run_sweep(scope: Any) -> dict[str, Any]:
             "Record explicit checked, not_checked, and still_unknown lists.\\n\\n"
             + bundle["result"]["shielded_bundle"]
         )
-        sol = await adv_agent(solve_prompt, SOLVE_SCHEMA, role=f"SOLVE #{{num}} ({{depth_target}})", model=MODEL, timeout=300)
+        sol = await adv_agent(
+            solve_prompt,
+            SOLVE_SCHEMA,
+            role=f"SOLVE #{{num}} ({{depth_target}})",
+            model=MODEL,
+            timeout=300,
+        )
         cite_check = {{"citations_checked": 0, "citations_verified": 0, "details": []}}
         if REPO_DIR and depth_target in ("grounded", "deep") and sol.get("verbatim_citations"):
             cite_check = (
                 await asyncio.to_thread(
-                    call_core, "verify-citations", "--repo-dir", REPO_DIR, stdin_json=sol["verbatim_citations"]
+                    call_core,
+                    "verify-citations",
+                    "--repo-dir",
+                    REPO_DIR,
+                    stdin_json=sol["verbatim_citations"],
                 )
             )["result"]
         repro_check = {{"repro_exists": False, "repro_exit_code": None, "timed_out": False}}
@@ -1086,7 +1181,13 @@ async def run_sweep(scope: Any) -> dict[str, Any]:
             f"REPRO_CHECK:\\n{{json.dumps(repro_check, indent=1)}}\\n\\n"
             + bundle["result"]["shielded_bundle"]
         )
-        rev = await adv_agent(rev_prompt, REVIEW_SCHEMA, role=f"REVIEW #{{num}}", model=REVIEW_MODEL, timeout=240)
+        rev = await adv_agent(
+            rev_prompt,
+            REVIEW_SCHEMA,
+            role=f"REVIEW #{{num}}",
+            model=REVIEW_MODEL,
+            timeout=240,
+        )
         payload = {{
             "issue_number": num,
             "depth_target": depth_target,
@@ -1099,8 +1200,12 @@ async def run_sweep(scope: Any) -> dict[str, Any]:
             "review": rev,
         }}
         saved = await asyncio.to_thread(call_core, "record", "--dir", RUN_DIR, stdin_json=payload)
-        log(f"#{{num}} [{{depth_target}}]: {{saved['result']['final_triage_class']}} | {{saved['result']['final_difficulty']}} | {{saved['result']['verdict']}}")
-        return saved["result"]
+        res = saved["result"]
+        log(
+            f"#{{num}} [{{depth_target}}]: {{res['final_triage_class']}} "
+            f"| {{res['final_difficulty']}} | {{res['verdict']}}"
+        )
+        return res
 
     await adv_parallel(todo, handle_one, max_concurrency=MAX_CONCURRENCY, return_exceptions=True)
     rendered = await asyncio.to_thread(call_core, "render", "--dir", RUN_DIR)
@@ -1585,7 +1690,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ren = sub.add_parser("render", help="Render CSP-hardened report.html and summary counts.")
     p_ren.add_argument("--dir", required=True)
 
-    p_wf = sub.add_parser("emit-workflow", help="Write a Jetski run_workflow driver script.")
+    p_wf = sub.add_parser("emit-workflow", help="Write a run_workflow driver script.")
     p_wf.add_argument("--dir", required=True)
     p_wf.add_argument("--out", required=True)
 

@@ -24,9 +24,8 @@ closest to your target repo when running `profile`, `hydrate`, and `SOLVE`.
      with `dart pub get --offline` and `dart test --timeout 30s -r expanded`
      wrapped in `systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0`.
 - **Safe concurrency:** `4` to `6` parallel workers.
-- **Watch-outs:** avoid running standalone `dart` from inside CitC
-  (`/google/src/*`); check `surface_area_files` and `CHANGELOG.md` overlap
-  before spawning parallel fix worktrees.
+- **Watch-outs:** check `surface_area_files` and `CHANGELOG.md` overlap before
+  spawning parallel fix worktrees.
 
 ## Profile 2: `dart-sdk-wasm` (`dart-lang/sdk`, `area-dart2wasm`)
 
@@ -38,10 +37,10 @@ closest to your target repo when running `profile`, `hydrate`, and `SOLVE`.
   issues; `deep` for standalone codegen/runtime bugs reproducible via
   `dart compile wasm` + `d8`).
 - **PR/CL source:** Gerrit (`dart-review.googlesource.com`), not GitHub PRs.
-  Cross-check active CLs with `gerrit` CLI or `kscripts gerrit-view` when
-  investigating `open_pr` / in-flight fixes.
+  Cross-check active CLs via Gerrit search or CLI when investigating `open_pr` /
+  in-flight fixes.
 - **Verification ladder (cheap-first):**
-  1. Tier 1 (`grounded`): sync `~/github/dart-sdk/core/main/sdk` (check `HEAD`
+  1. Tier 1 (`grounded`): sync the local `dart-lang/sdk` checkout (check `HEAD`
      staleness first) and inspect `pkg/dart2wasm/`, `sdk/lib/_internal/wasm/`,
      and `git log`.
   2. Tier 2 (`deep`, fast path ~50% of bugs): compile a standalone repro Dart
@@ -50,9 +49,9 @@ closest to your target repo when running `profile`, `hydrate`, and `SOLVE`.
      to `12G` `systemd-run` cgroup (`MemorySwapMax=0` prevents compiler OOM bugs
      from starving the host).
   3. Tier 3 (`deep`, shortlisted only): full SDK source rebuilds or
-     multi-browser WasmGC probes (`browser-matrix`). Route issues requiring
-     C++/SDK rebuilds or browser-only quirks into `grounded` with explicit
-     `not_checked` notes rather than stalling the sweep.
+     multi-browser WasmGC probes. Route issues requiring C++/SDK rebuilds or
+     browser-only quirks into `grounded` with explicit `not_checked` notes
+     rather than stalling the sweep.
 - **Safe concurrency:** `2` to `3` compile/repro workers (`4` to `6` for
   `shallow`/`grounded` passes).
 - **Mandatory protections:** classify high-vote trackers and umbrella (`☂️`)
@@ -64,13 +63,16 @@ closest to your target repo when running `profile`, `hydrate`, and `SOLVE`.
 - **Typical scale:** `1,000+` open issues — **always slice in Phase 0** into
   `30` to `150` item batches before hydrating bodies:
   - `e: wasm` union `e: web_skwasm` (`~60` issues) -> `--depth auto`
-  - Legacy HTML renderer ghosts (`platform-web` + `"html renderer"`, `~100`
-    issues) -> `--depth shallow` (high immediate obsolete-close yield)
+  - Legacy HTML renderer ghosts
+    (`--label platform-web --exclude-label "e: web_canvaskit"` with unioned
+    `--query '"html renderer"'`, `--query '"web-renderer=html"'`, and
+    `--query 'html in:title'`, `~80` issues) -> `--depth shallow` (high
+    immediate obsolete-close yield)
   - Open `team-web` PRs (`~70` PRs) -> Stage 4 Community PR Gate
   - Operational queue (`team-web -label:triaged-web`, `P1`, `fyi-web`,
     `customer: web10`, `~50` to `60` issues) -> `--depth grounded`
   - Web accessibility (`platform-web` + `a: accessibility`, `~80` issues) ->
-    `--depth auto` paired with `flutter-web-a11y`
+    `--depth auto` with Chrome CDP AXTree checks
 - **PR/CL source:** GitHub PRs
   (`gh pr list -R flutter/flutter --label team-web`).
 - **Verification ladder (cheap-first):**
@@ -78,17 +80,17 @@ closest to your target repo when running `profile`, `hydrate`, and `SOLVE`.
      so broken local configs fail loud instead of triggering silent workarounds.
      Fast-filter non-Linux OS/hardware labels (`safari-ios`, `safari-macos`,
      `chrome-android`, hardware WebGL2) out of automated Linux Chrome repros
-     (note CloudSims / real device required for Safari autofill and iOS quirks).
-  2. Tier 1 (`grounded`): read `~/github/flutter` read-only
+     (note a simulator or real device is required for Safari autofill and iOS
+     quirks).
+  2. Tier 1 (`grounded`): read the local `flutter/flutter` checkout read-only
      (`engine/src/flutter/lib/web_ui/`, `packages/flutter_tools/`,
-     `packages/flutter/`) and seed `dash-okf` execution mechanics into worker
-     prompts.
+     `packages/flutter/`) and seed repository `AGENTS.md` or team debugging
+     notes into worker prompts.
   3. Tier 2 (`deep`): create minimal isolated repro apps in `<run-dir>/repros/`
      keeping `$FLUTTER_ROOT` read-only; pass `--no-web-resources-cdn`, OS port
      `0`, fresh `--user-data-dir`, SwiftShader flags, and `8G` cgroup caps.
   4. Tier 3 (`deep`, shortlisted UI/Skwasm/a11y bugs): capture visual frames /
-     contact sheets or Chrome CDP AXTree dumps (`flutter-web-a11y`,
-     `browser-matrix`).
+     contact sheets, Chrome CDP AXTree dumps, or multi-browser Wasm probes.
 - **Safe concurrency:** `2` to `4` browser/build workers (`6` for `shallow`).
 - **Watch-outs:** remember `e: wasm` (not `a: wasm`) is the canonical Wasm
   label; `e: web_html` has `0` open issues even though `100+` open issues still
