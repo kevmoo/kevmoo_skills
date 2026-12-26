@@ -7,8 +7,8 @@ description: >-
   invoking /cold-read, before posting any agent-written artifact to a human
   audience, or when measuring how quickly past artifacts let a triager, code
   owner, or reviewer decide. Don't use for reviewing code diffs (use
-  pr-review), triaging existing review comments (use pr-triage), or
-  copy-editing prose style.
+  pr-review), triaging existing review comments (use pr-triage), multi-section
+  docs or prose style (use prose-review).
 key_features:
   - Fresh-context reader simulation (triager, owner, reviewer)
   - Decision line and words-above-fold measurement
