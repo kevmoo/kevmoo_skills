@@ -84,6 +84,14 @@ python3 <skill-dir>/scripts/backlog_triage.py fetch-comments \
 # Optional: emit a run_workflow orchestration script pointing here
 python3 <skill-dir>/scripts/backlog_triage.py emit-workflow \
   --dir <run-dir> --out <run-dir>/run_triage_workflow.py
+
+# Per-issue oracle, persistence, and HTML report subcommands
+python3 <skill-dir>/scripts/backlog_triage.py bundle --dir <run-dir> --issue <N> [--mode full|prep]
+python3 <skill-dir>/scripts/backlog_triage.py save-prep --dir <run-dir> < prep.json
+python3 <skill-dir>/scripts/backlog_triage.py verify-citations --repo-dir <repo> < citations.json
+python3 <skill-dir>/scripts/backlog_triage.py verify-repro --dir <run-dir> --issue <N> --cwd <repro-dir> [--memory-max 4G] [--timeout 90] -- <cmd...>
+python3 <skill-dir>/scripts/backlog_triage.py record --dir <run-dir> < record.json
+python3 <skill-dir>/scripts/backlog_triage.py render --dir <run-dir>
 ```
 
 See [references/profiles.md](references/profiles.md) for repo presets

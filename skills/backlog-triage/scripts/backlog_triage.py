@@ -605,6 +605,30 @@ def fetch_open_prs(repo: str, *, limit: int = 50) -> list[dict[str, Any]]:
     ]
 
 
+def pick_latest_release_tag(tags: list[str], *, recent_window: int = 50) -> str:
+    """Picks the newest release tag from creator-date-sorted tags.
+
+    Prefers a bare SemVer tag (`3.15.0-147.0.dev`, `v1.2.3`) within the recent
+    window so monorepo sub-tool tags (like `dartpad-v0.2.2`) do not shadow main
+    releases, and falls back to package-prefixed SemVer tags (like
+    `json_serializable-v6.15.2`) when a repo no longer cuts bare root tags.
+    """
+    cleaned = [t.strip() for t in tags if t and t.strip()]
+    bare_re = re.compile(r"^v?\d+\.\d+\.\d+(?:[-+].+)?$")
+    prefixed_re = re.compile(r"^[A-Za-z0-9_.-]+-v?\d+\.\d+\.\d+(?:[-+].+)?$")
+    recent = cleaned[:recent_window]
+    for candidate in recent:
+        if bare_re.match(candidate):
+            return candidate
+    for candidate in recent:
+        if prefixed_re.match(candidate):
+            return candidate
+    for candidate in cleaned:
+        if bare_re.match(candidate) or prefixed_re.match(candidate):
+            return candidate
+    return ""
+
+
 def get_git_context(repo_dir: pathlib.Path | None) -> dict[str, str]:
     """Reads pinned HEAD SHA, latest SemVer tag, and recent commits from a local repo."""
     if not repo_dir or not repo_dir.exists():
@@ -613,15 +637,10 @@ def get_git_context(repo_dir: pathlib.Path | None) -> dict[str, str]:
     rc_log, commits, _, _ = run_cmd(
         ["git", "log", "-n", "25", "--oneline"], cwd=repo_dir, timeout=15
     )
-    rc_tags, tags_out, _, _ = run_cmd(["git", "tag", "--sort=-v:refname"], cwd=repo_dir, timeout=15)
-    latest_tag = ""
-    if rc_tags == 0:
-        semver_re = re.compile(r"^v?\d+\.\d+\.\d+(?:[-+].+)?$")
-        for candidate in tags_out.splitlines():
-            clean = candidate.strip()
-            if semver_re.match(clean):
-                latest_tag = clean
-                break
+    rc_tags, tags_out, _, _ = run_cmd(
+        ["git", "tag", "--sort=-creatordate"], cwd=repo_dir, timeout=15
+    )
+    latest_tag = pick_latest_release_tag(tags_out.splitlines()) if rc_tags == 0 else ""
     return {
         "pinned_sha": sha.strip() if rc_sha == 0 else "none",
         "latest_tag": latest_tag,

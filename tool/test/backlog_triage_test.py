@@ -291,6 +291,17 @@ class OracleAndSafetyFloorTest(unittest.TestCase):
         self.assertIn("--slurp", calls[0])
         self.assertTrue(any('-label:"E: Web_CanvasKit"' in arg for arg in calls[0]))
 
+    def test_pick_latest_release_tag_handles_monorepo_and_bare_semver(self) -> None:
+        sdk_tags = ["dartpad-v0.2.2", "analyzer-v14.8.0", "3.15.0-147.0.dev", "3.14.0"]
+        self.assertEqual(bt.pick_latest_release_tag(sdk_tags), "3.15.0-147.0.dev")
+
+        mono_tags = [f"json_serializable-v6.{i}.0" for i in range(60, 0, -1)] + ["v0.2.3+1"]
+        self.assertEqual(bt.pick_latest_release_tag(mono_tags), "json_serializable-v6.60.0")
+
+        flutter_tags = ["3.50.4", "3.52.0-0.2.pre"]
+        self.assertEqual(bt.pick_latest_release_tag(flutter_tags), "3.50.4")
+        self.assertEqual(bt.pick_latest_release_tag(["non-semver-tag"]), "")
+
     def test_archive_stale_artifact_renames_existing_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = pathlib.Path(tmp) / "record.json"
