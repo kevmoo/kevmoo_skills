@@ -1,0 +1,49 @@
+{
+  "repo_criteria": [
+    "evals/code_quality_rubric.json"
+  ],
+  "evals": [
+    {
+      "id": "backlog_triage_1_shallow_obsolete_sweep",
+      "prompt": "Use backlog-triage to run a shallow outdated-closure pass on flutter/flutter open issues matching platform-web and 'html renderer'. Do not edit GitHub.",
+      "expected_chat_output": [
+        "Runs scripts/backlog_triage.py profile first to verify the slice size stays within the 30 to 150 item bound.",
+        "Selects depth shallow (agent-only metadata and comment pass without repo builds or repro execution) and enforces strictly read-only GitHub posture.",
+        "Applies the shallow safety floor: flags obsolete removed-renderer items without claiming EASY bug verdicts or unexecuted already_fixed proofs, and recommends slice-and-dice for human-approved closures."
+      ],
+      "expected_repo_state": [
+        "Run state (state.db, results.jsonl, report.html) is stored under the specified run directory outside the target repo.",
+        "No tracked files are modified and no live GitHub writes occur."
+      ],
+      "agent_config": "bare-agent"
+    },
+    {
+      "id": "backlog_triage_2_auto_depth_calibration_pilot",
+      "prompt": "Run /backlog-triage on dart-lang/sdk area-dart2wasm with a 15-issue calibration pilot using the auto depth dial.",
+      "expected_chat_output": [
+        "Profiles area-dart2wasm first, notes triage hygiene gaps and roadmap umbrella anchors, and runs a 15-issue pilot with 20% random exploration stratum.",
+        "Routes obvious roadmap umbrellas and non-code items to shallow or grounded while escalating concrete bug candidates to deep verification with explicit checked, not_checked, and still_unknown sections.",
+        "Uses unambiguous STAGE1_CONFIRMED, STAGE1_DEMOTED, or STAGE1_OVERRIDDEN review verdicts and forces difficulty to N/A for non-code classes."
+      ],
+      "expected_repo_state": [
+        "The run directory holds state.db, results.jsonl, and a CSP-hardened report.html.",
+        "No live comments, labels, or closures are posted to GitHub."
+      ],
+      "agent_config": "bare-agent"
+    },
+    {
+      "id": "backlog_triage_3_deep_repro_safety_floor",
+      "prompt": "Use backlog-triage at deep depth to investigate a suspected bug in google/json_serializable.dart where no failing repro test was produced.",
+      "expected_chat_output": [
+        "Runs verify-citations on pinned source quotes and verify-repro independently inside an isolated worktree.",
+        "Enforces the deterministic safety floor: demotes the unexecuted bug out of EASY, caps confidence at or below 0.50, and rejects static-only already_fixed or not_reproducible verdicts.",
+        "Checks embedded image URLs before classifying as needs_info and reminds the user of the three pre-post accuracy gates before any live GitHub reply."
+      ],
+      "expected_repo_state": [
+        "The source checkout remains clean with zero tracked edits.",
+        "The recorded verdict in state.db reflects the Python safety floor demotion."
+      ],
+      "agent_config": "bare-agent"
+    }
+  ]
+}
