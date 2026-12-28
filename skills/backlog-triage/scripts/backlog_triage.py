@@ -923,6 +923,7 @@ def build_workflow_script(core_script: pathlib.Path, run_dir: pathlib.Path) -> s
 import asyncio
 import json
 import pathlib
+import sqlite3
 import subprocess
 from typing import Any
 
@@ -934,8 +935,14 @@ RUN_DIR = str(args.get("run_dir") or {str(run_dir.resolve())!r})
 REPO = str(args.get("repo") or "")
 REPO_DIR = str(args.get("repo_dir") or "")
 DEPTH = str(args.get("depth") or "auto")
-SAMPLE = int(args.get("sample") or 15)
+SAMPLE = 15 if args.get("sample") is None else int(args["sample"])
 MAX_CONCURRENCY = max(1, min(6, int(args.get("max_concurrency") or 4)))
+SHALLOW_CONCURRENCY = max(
+    1, min(6, int(args.get("shallow_concurrency") or MAX_CONCURRENCY))
+)
+DEEP_CONCURRENCY = max(
+    1, min(4, int(args.get("deep_concurrency") or min(3, MAX_CONCURRENCY)))
+)
 MODEL = str(args.get("model") or "flash")
 REVIEW_MODEL = str(args.get("review_model") or "flash")
 MEMORY_MAX = str(args.get("memory_max") or "8G")
@@ -955,6 +962,19 @@ def call_core(*cli_args: str, stdin_json: Any = None) -> dict[str, Any]:
     if res.returncode != 0:
         raise RuntimeError(f"backlog_triage.py failed: {{res.stderr or res.stdout}}")
     return json.loads(res.stdout)
+
+
+def get_cached_prep_issues() -> set[int]:
+    """Returns issue numbers already present in prep_cache."""
+    db_path = pathlib.Path(RUN_DIR) / "state.db"
+    if not db_path.exists():
+        return set()
+    conn = sqlite3.connect(str(db_path))
+    try:
+        rows = conn.execute("SELECT issue_number FROM prep_cache").fetchall()
+        return {{int(r[0]) for r in rows}}
+    finally:
+        conn.close()
 
 
 PREP_SCHEMA = {{
@@ -1056,15 +1076,21 @@ REVIEW_SCHEMA = {{
 
 
 async def run_sweep(scope: Any) -> dict[str, Any]:
-    phase("Select & optional PREP intake")
+    phase("Select & optional parallel PREP intake")
     sel = await asyncio.to_thread(
         call_core, "select", "--dir", RUN_DIR, "--sample", str(SAMPLE), "--depth", DEPTH
     )
     todo = sel["result"]["todo"]
-    if DEPTH == "auto" and todo:
+    cached_prep = await asyncio.to_thread(get_cached_prep_issues)
+    unprepped = [it for it in todo if it["issue_number"] not in cached_prep]
+    if DEPTH == "auto" and unprepped:
         chunk_size = 8
-        for idx in range(0, len(todo), chunk_size):
-            chunk = todo[idx : idx + chunk_size]
+        chunks = [
+            unprepped[idx : idx + chunk_size]
+            for idx in range(0, len(unprepped), chunk_size)
+        ]
+
+        async def prep_chunk(chunk: list[dict[str, Any]]) -> int:
             bundles = [
                 (
                     await asyncio.to_thread(
@@ -1096,6 +1122,11 @@ async def run_sweep(scope: Any) -> dict[str, Any]:
             await asyncio.to_thread(
                 call_core, "save-prep", "--dir", RUN_DIR, stdin_json=prep_rows
             )
+            return len(prep_rows)
+
+        await adv_parallel(
+            chunks, prep_chunk, max_concurrency=SHALLOW_CONCURRENCY, return_exceptions=True
+        )
         sel = await asyncio.to_thread(
             call_core, "select", "--dir", RUN_DIR, "--sample", str(SAMPLE), "--depth", DEPTH
         )
@@ -1110,123 +1141,162 @@ async def run_sweep(scope: Any) -> dict[str, Any]:
             call_core, "fetch-comments", "--dir", RUN_DIR, "--repo", REPO, *issue_flags
         )
 
-    phase(f"Investigate & blind review ({{len(todo)}} issues)")
-
     async def handle_one(item: dict[str, Any]) -> dict[str, Any]:
         num = item["issue_number"]
         depth_target = item["depth_target"]
-        bundle = await asyncio.to_thread(
-            call_core, "bundle", "--dir", RUN_DIR, "--issue", str(num)
-        )
-        repro_dir = pathlib.Path(RUN_DIR) / "artifacts" / str(num) / "repro"
-        repro_hint = ""
-        if depth_target == "deep":
-            repro_dir.mkdir(parents=True, exist_ok=True)
-            repro_hint = (
-                f"DEEP REPRO DIR: {{repro_dir}} "
-                f"(write standalone repro files ONLY here, never edit {{REPO_DIR}}).\\n"
-                "If this is a concrete bug you can reproduce locally "
-                "(e.g. dart compile wasm + d8, or dart test), "
-                "write a minimal repro in DEEP REPRO DIR that exits NON-ZERO "
-                "when the bug reproduces, test it, and return the exact argv list "
-                "in `repro_cmd` (e.g. ['bash', 'repro.sh']). "
-                "Otherwise set `repro_cmd: []`.\\n"
+        try:
+            bundle = await asyncio.to_thread(
+                call_core, "bundle", "--dir", RUN_DIR, "--issue", str(num)
             )
-        elif depth_target == "shallow":
-            repro_hint = (
-                "SHALLOW MODE: Do NOT run shell commands or inspect local repo files. "
-                "Set `verbatim_citations: []` and `repro_cmd: []`.\\n"
-            )
-        else:
-            repro_hint = (
-                "GROUNDED MODE: Inspect pinned repo source read-only and cite verbatim "
-                ">=10-char file:line quotes. Do NOT run builds/repros (`repro_cmd: []`).\\n"
-            )
-
-        extra_block = (
-            f"DOMAIN TRIAGE CONTEXT:\\n{{EXTRA_INSTRUCTIONS}}\\n\\n"
-            if EXTRA_INSTRUCTIONS
-            else ""
-        )
-        solve_prompt = (
-            f"Read-only triage for {{REPO}} #{{num}} at depth={{depth_target}}.\\n"
-            f"Repo dir (read-only): {{REPO_DIR or '(none - shallow mode)'}}\\n"
-            f"{{repro_hint}}"
-            f"{{extra_block}}"
-            "Inspect image_urls if present before returning needs_info. "
-            "Record explicit checked, not_checked, and still_unknown lists.\\n\\n"
-            + bundle["result"]["shielded_bundle"]
-        )
-        sol = await adv_agent(
-            solve_prompt,
-            SOLVE_SCHEMA,
-            role=f"SOLVE #{{num}} ({{depth_target}})",
-            model=MODEL,
-            timeout=300,
-        )
-        cite_check = {{"citations_checked": 0, "citations_verified": 0, "details": []}}
-        if REPO_DIR and depth_target in ("grounded", "deep") and sol.get("verbatim_citations"):
-            cite_check = (
-                await asyncio.to_thread(
-                    call_core,
-                    "verify-citations",
-                    "--repo-dir",
-                    REPO_DIR,
-                    stdin_json=sol["verbatim_citations"],
+            repro_dir = pathlib.Path(RUN_DIR) / "artifacts" / str(num) / "repro"
+            if depth_target == "deep":
+                repro_dir.mkdir(parents=True, exist_ok=True)
+                repro_hint = (
+                    f"DEEP REPRO DIR: {{repro_dir}} "
+                    f"(write standalone repro files ONLY here, never edit {{REPO_DIR}}).\\n"
+                    "If this is a concrete bug you can reproduce locally "
+                    "(e.g. dart compile wasm + d8, or dart test), "
+                    "write a minimal repro in DEEP REPRO DIR that exits NON-ZERO "
+                    "when the bug reproduces (or exits 0 asserting expected behavior "
+                    "for already_fixed), test it, and return the exact argv list "
+                    "in `repro_cmd` (e.g. ['bash', 'repro.sh']). "
+                    "Otherwise set `repro_cmd: []` and `repro_status: 'NOT_ATTEMPTED_GROUNDED'`.\\n"
                 )
-            )["result"]
-        repro_check = {{"repro_exists": False, "repro_exit_code": None, "timed_out": False}}
-        if depth_target == "deep" and sol.get("repro_cmd"):
-            repro_check = (
-                await asyncio.to_thread(
-                    call_core,
-                    "verify-repro",
-                    "--dir", RUN_DIR,
-                    "--issue", str(num),
-                    "--cwd", str(repro_dir),
-                    "--memory-max", MEMORY_MAX,
-                    "--",
-                    *[str(a) for a in sol["repro_cmd"]],
+            elif depth_target == "shallow":
+                repro_hint = (
+                    "SHALLOW MODE: Do NOT run shell commands or inspect local repo files. "
+                    "Set `verbatim_citations: []` and `repro_cmd: []`.\\n"
                 )
-            )["result"]
-        rev_claims = {{k: sol[k] for k in sol if k not in ("tldr",)}}
-        rev_prompt = (
-            f"Blind verifier for {{REPO}} #{{num}} (depth={{depth_target}}).\\n"
-            f"{{extra_block}}"
-            "Audit objective claims against the issue, citation_check, and repro_check. "
-            "Use STAGE1_CONFIRMED, STAGE1_DEMOTED, STAGE1_OVERRIDDEN, or NEEDS_HUMAN.\\n\\n"
-            f"CLAIMS:\\n{{json.dumps(rev_claims, indent=1)}}\\n\\n"
-            f"CITATION_CHECK:\\n{{json.dumps(cite_check, indent=1)}}\\n\\n"
-            f"REPRO_CHECK:\\n{{json.dumps(repro_check, indent=1)}}\\n\\n"
-            + bundle["result"]["shielded_bundle"]
-        )
-        rev = await adv_agent(
-            rev_prompt,
-            REVIEW_SCHEMA,
-            role=f"REVIEW #{{num}}",
-            model=REVIEW_MODEL,
-            timeout=240,
-        )
-        payload = {{
-            "issue_number": num,
-            "depth_target": depth_target,
-            "depth_reached": depth_target,
-            "stratum": item["stratum"],
-            "rank_score": item["rank_score"],
-            "solve": sol,
-            "citation_check": cite_check,
-            "repro_check": repro_check,
-            "review": rev,
-        }}
-        saved = await asyncio.to_thread(call_core, "record", "--dir", RUN_DIR, stdin_json=payload)
-        res = saved["result"]
-        log(
-            f"#{{num}} [{{depth_target}}]: {{res['final_triage_class']}} "
-            f"| {{res['final_difficulty']}} | {{res['verdict']}}"
-        )
-        return res
+            else:
+                repro_hint = (
+                    "GROUNDED MODE: Inspect pinned repo source read-only and cite verbatim "
+                    ">=10-char file:line quotes. Do NOT run builds/repros (`repro_cmd: []`).\\n"
+                )
 
-    await adv_parallel(todo, handle_one, max_concurrency=MAX_CONCURRENCY, return_exceptions=True)
+            extra_block = (
+                f"DOMAIN TRIAGE CONTEXT:\\n{{EXTRA_INSTRUCTIONS}}\\n\\n"
+                if EXTRA_INSTRUCTIONS
+                else ""
+            )
+            solve_prompt = (
+                f"Read-only triage for {{REPO}} #{{num}} at depth={{depth_target}}.\\n"
+                f"Repo dir (read-only): {{REPO_DIR or '(none - shallow mode)'}}\\n"
+                f"{{repro_hint}}"
+                f"{{extra_block}}"
+                "Inspect image_urls if present before returning needs_info. "
+                "For already_fixed, run `git show <sha>` to confirm the cited commit "
+                "changes the reported behavior. "
+                "Record explicit checked, not_checked, and still_unknown lists.\\n\\n"
+                + bundle["result"]["shielded_bundle"]
+            )
+            sol = await adv_agent(
+                solve_prompt,
+                SOLVE_SCHEMA,
+                role=f"SOLVE #{{num}} ({{depth_target}})",
+                model=MODEL,
+                timeout=300,
+            )
+            cite_check = {{"citations_checked": 0, "citations_verified": 0, "details": []}}
+            if REPO_DIR and depth_target in ("grounded", "deep") and sol.get("verbatim_citations"):
+                cite_check = (
+                    await asyncio.to_thread(
+                        call_core,
+                        "verify-citations",
+                        "--repo-dir",
+                        REPO_DIR,
+                        stdin_json=sol["verbatim_citations"],
+                    )
+                )["result"]
+            repro_check = {{"repro_exists": False, "repro_exit_code": None, "timed_out": False}}
+            if depth_target == "deep" and sol.get("repro_cmd"):
+                repro_check = (
+                    await asyncio.to_thread(
+                        call_core,
+                        "verify-repro",
+                        "--dir", RUN_DIR,
+                        "--issue", str(num),
+                        "--cwd", str(repro_dir),
+                        "--memory-max", MEMORY_MAX,
+                        "--",
+                        *[str(a) for a in sol["repro_cmd"]],
+                    )
+                )["result"]
+            depth_reached = depth_target
+            if depth_target == "deep" and not repro_check.get("repro_exists"):
+                if sol.get("verbatim_citations") or sol.get("repro_status") in (
+                    "NOT_ATTEMPTED_GROUNDED",
+                    "NEEDS_INFO",
+                    "NOT_APPLICABLE",
+                    "OPEN_PR",
+                ):
+                    depth_reached = "grounded"
+            rev_claims = {{k: sol[k] for k in sol if k not in ("tldr",)}}
+            rev_prompt = (
+                f"Blind verifier for {{REPO}} #{{num}} "
+                f"(depth_target={{depth_target}}, depth_reached={{depth_reached}}).\\n"
+                f"{{extra_block}}"
+                "Audit objective claims against the issue, citation_check, and repro_check. "
+                "Use STAGE1_CONFIRMED, STAGE1_DEMOTED, STAGE1_OVERRIDDEN, or NEEDS_HUMAN.\\n\\n"
+                f"CLAIMS:\\n{{json.dumps(rev_claims, indent=1)}}\\n\\n"
+                f"CITATION_CHECK:\\n{{json.dumps(cite_check, indent=1)}}\\n\\n"
+                f"REPRO_CHECK:\\n{{json.dumps(repro_check, indent=1)}}\\n\\n"
+                + bundle["result"]["shielded_bundle"]
+            )
+            rev = await adv_agent(
+                rev_prompt,
+                REVIEW_SCHEMA,
+                role=f"REVIEW #{{num}}",
+                model=REVIEW_MODEL,
+                timeout=240,
+            )
+            payload = {{
+                "issue_number": num,
+                "depth_target": depth_target,
+                "depth_reached": depth_reached,
+                "stratum": item["stratum"],
+                "rank_score": item["rank_score"],
+                "solve": sol,
+                "citation_check": cite_check,
+                "repro_check": repro_check,
+                "review": rev,
+            }}
+            saved = await asyncio.to_thread(
+                call_core, "record", "--dir", RUN_DIR, stdin_json=payload
+            )
+            res = saved["result"]
+            log(
+                f"#{{num}} [{{depth_reached}}]: {{res['final_triage_class']}} "
+                f"| {{res['final_difficulty']}} | {{res['verdict']}}"
+            )
+            return res
+        except BudgetExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            err_payload = {{
+                "issue_number": num,
+                "depth_target": depth_target,
+                "depth_reached": depth_target,
+                "stratum": item["stratum"],
+                "rank_score": item["rank_score"],
+                "status": "error",
+                "error": f"{{type(exc).__name__}}: {{exc}}",
+            }}
+            await asyncio.to_thread(call_core, "record", "--dir", RUN_DIR, stdin_json=err_payload)
+            log(f"#{{num}} [ERROR]: {{type(exc).__name__}}: {{exc}}")
+            return {{"issue_number": num, "status": "error", "error": str(exc)}}
+
+    light_items = [it for it in todo if it["depth_target"] in ("shallow", "grounded")]
+    deep_items = [it for it in todo if it["depth_target"] == "deep"]
+    if light_items:
+        phase(f"Shallow + Grounded sweep ({{len(light_items)}} issues)")
+        await adv_parallel(
+            light_items, handle_one, max_concurrency=SHALLOW_CONCURRENCY, return_exceptions=True
+        )
+    if deep_items:
+        phase(f"Deep sweep ({{len(deep_items)}} issues)")
+        await adv_parallel(
+            deep_items, handle_one, max_concurrency=DEEP_CONCURRENCY, return_exceptions=True
+        )
     rendered = await asyncio.to_thread(call_core, "render", "--dir", RUN_DIR)
     log("tokens_used:", tokens_used(scope))
     return rendered["result"]

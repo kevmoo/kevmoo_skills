@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import datetime as dt
 import importlib.util
 import io
@@ -384,6 +385,13 @@ class CliRoundtripTest(unittest.TestCase):
             self.assertIn("NOT_ATTEMPTED_SHALLOW", wf_text)
             self.assertIn("EXTRA_INSTRUCTIONS", wf_text)
             self.assertIn('"--mode",\n                        "prep"', wf_text)
+            self.assertIn('15 if args.get("sample") is None else int(args["sample"])', wf_text)
+            self.assertIn("get_cached_prep_issues", wf_text)
+            self.assertIn("SHALLOW_CONCURRENCY", wf_text)
+            self.assertIn("DEEP_CONCURRENCY", wf_text)
+            self.assertIn('depth_reached = "grounded"', wf_text)
+            self.assertIn("except BudgetExceeded:", wf_text)
+            compile(wf_text, str(wf_out), "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
 
             prep_payload = [{"issue_number": 60943, "kind_guess": "roadmap_umbrella"}]
             stdout3 = io.StringIO()

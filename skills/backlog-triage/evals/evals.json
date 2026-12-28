@@ -37,7 +37,7 @@
       "expected_chat_output": [
         "Runs verify-citations on pinned source quotes and verify-repro independently inside an isolated worktree.",
         "Enforces the deterministic safety floor: demotes the unexecuted bug out of EASY, caps confidence at or below 0.50, and rejects static-only already_fixed or not_reproducible verdicts.",
-        "Checks embedded image URLs before classifying as needs_info and reminds the user of the three pre-post accuracy gates before any live GitHub reply."
+        "Checks embedded image URLs before classifying as needs_info and reminds the user of the pre-post accuracy gates before any live GitHub reply."
       ],
       "expected_repo_state": [
         "The source checkout remains clean with zero tracked edits.",
