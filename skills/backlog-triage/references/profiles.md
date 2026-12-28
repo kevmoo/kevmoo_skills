@@ -5,10 +5,10 @@ closest to your target repo when running `profile`, `hydrate`, and `SOLVE`.
 
 ## Governance Modes (Ring 3 vs. Ring 4A/4B)
 
-| Ring / Repo Type                                                                                     | Solo-Safe Actions (With Human Approval in Stage 2)                                                                                                                                                                      | Owner-Gated Actions (Never Unilateral)                                                                                                                                  |
-| :--------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Ring 3 — Maintained Dart Package** (for example `google/json_serializable.dart`, `dart-lang/core`) | Close `already_fixed`, `wai`, `question`, `needs_info`, `obsolete`; close bit-rotted PRs with fresh design checklists; open targeted fix PRs with regression tests.                                                     | Breaking public API changes, major version bumps, or architectural rewrites.                                                                                            |
-| **Ring 4A/4B — Shared Upstream Monorepo** (`dart-lang/sdk`, `flutter/flutter`)                       | Propose/apply missing routing/type/`triaged` labels, close unambiguously obsolete removed-feature issues (for example retired HTML renderer), flag verified duplicates, post diagnostic repros, link cross-repo issues. | Closing feature/enhancement requests, reprioritizing `P0`/`P1`/`P2`, modifying actively assigned issues, or landing compiler/engine patches without owning-team review. |
+| Ring / Repo Type                                                                                     | Solo-Safe Actions (With Human Approval in Stage 2)                                                                                                                                                                                                                                                       | Owner-Gated Actions (Never Unilateral)                                                                                                                                  |
+| :--------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Ring 3 — Maintained Dart Package** (for example `google/json_serializable.dart`, `dart-lang/core`) | Close `already_fixed`, `wai`, `question`, `needs_info`, `obsolete`; close bit-rotted PRs with fresh design checklists; open targeted fix PRs with regression tests.                                                                                                                                      | Breaking public API changes, major version bumps, or architectural rewrites.                                                                                            |
+| **Ring 4A/4B — Shared Upstream Monorepo** (`dart-lang/sdk`, `flutter/flutter`)                       | Propose/apply missing routing/type/`triaged` labels, close unambiguously obsolete removed-feature issues (for example retired HTML renderer), flag verified duplicates, post diagnostic repros, link cross-repo issues, and flag stale multi-year or former-member assignees for unassignment/rerouting. | Closing feature/enhancement requests, reprioritizing `P0`/`P1`/`P2`, modifying actively assigned issues, or landing compiler/engine patches without owning-team review. |
 
 ## Profile 1: `dart-package` (`google/json_serializable.dart`, `dart-lang/core`)
 
@@ -37,12 +37,15 @@ closest to your target repo when running `profile`, `hydrate`, and `SOLVE`.
   issues; `deep` for standalone codegen/runtime bugs reproducible via
   `dart compile wasm` + `d8`).
 - **PR/CL source:** Gerrit (`dart-review.googlesource.com`), not GitHub PRs.
-  Cross-check active CLs via Gerrit search or CLI when investigating `open_pr` /
-  in-flight fixes.
+  Cross-check active CLs via Gerrit search or CLI (for example a saved
+  `open_gerrit_cls.txt` snapshot) when investigating `open_pr` / in-flight
+  fixes.
 - **Verification ladder (cheap-first):**
   1. Tier 1 (`grounded`): sync the local `dart-lang/sdk` checkout (check `HEAD`
      staleness first) and inspect `pkg/dart2wasm/`, `sdk/lib/_internal/wasm/`,
-     and `git log`.
+     and `git log` (verify cited fixes with `git show <sha>`, and distinguish
+     `dart2wasm` `<X0>` runtime type formatting from `dart:_rti` DDC/`dart2js`
+     `<T1>` formatting to catch misrouted duplicates).
   2. Tier 2 (`deep`, fast path ~50% of bugs): compile a standalone repro Dart
      file in a temp dir using prebuilt `dart compile wasm` and run on bundled
      `d8` (`third_party/d8/linux/x64/d8`) + `wasm-tools validate` inside an `8G`

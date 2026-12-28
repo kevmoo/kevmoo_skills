@@ -137,6 +137,10 @@ parallel subagents/`/swarm`, or sequential batches in Claude Code / Gemini CLI.
      write a minimal repro asserting **expected correct behavior** so buggy
      `HEAD` exits non-zero, and verify independently via `verify-repro`
      (cgroup-capped `MemoryMax`, `MemorySwapMax=0`, `TasksMax=512`).
+   - For `already_fixed` claims, run `git show <sha>` to confirm the cited
+     commit actually changes the reported behavior (never match by filename or
+     recency alone), and check runtime output signatures when multiple backends
+     exist so misrouted duplicates are caught early.
    - Always inspect embedded GitHub image URLs returned by `fetch-comments`
      before classifying an issue as `needs_info`.
    - Always emit explicit `checked`, `not_checked`, and `still_unknown` lists so
@@ -170,20 +174,34 @@ briefing and HTML explorer using **slice-and-dice** (`1` issue per slice for
 `already_fixed` or nuanced closures; `2` to `4` thematic issues per batch for
 `obsolete`, `wai`, `question`, or `needs_info`).
 
-Enforce **three mandatory pre-post accuracy gates** on every drafted comment:
+Enforce **five mandatory pre-post accuracy gates** on every drafted comment or
+closure:
 
 1. **Release vs. `HEAD` check:** verify whether a cited fix is actually in the
    latest published release tag or only on unreleased `HEAD` / `-wip`.
-2. **Compiled workaround check:** compile and run any non-trivial code
+2. **Commit-diff & backend-signature check:** inspect `git show <sha>` to
+   confirm a cited commit fixes the reported symptom (not an adjacent issue in
+   the same file), and verify backend/runtime signatures so misrouted cross-
+   backend duplicates are closed against the true canonical issue.
+3. **Repo-wide reference & status check:** search source, tests, and status
+   files (`rg <issue_number>`) before closing so leftover `TODO(<N>)` comments
+   or stale skip entries are surfaced rather than orphaned.
+4. **Compiled workaround check:** compile and run any non-trivial code
    workaround before recommending it in a comment.
-3. **Sole-tracker check:** never close the only tracking issue if a real
-   sub-task or residual doc/API gap remains — narrow or reopen it instead.
+5. **Sole-tracker & pre-close red-team check:** never close the only tracking
+   issue if a real sub-task or residual doc/API gap remains — narrow or reopen
+   it instead. Run a fresh adversarial red-team subagent _before_ closing
+   multi-question/policy issues or any `already_fixed` item whose Stage 1
+   verdict was `NEEDS_HUMAN`, `shallow`, or `grounded` (do not wait for Stage
+   3).
 
-Respect **Ring 3 vs. Ring 4A/4B governance** (see
-[references/profiles.md](references/profiles.md)): on shared upstream monorepos
-(`dart-lang/sdk`, `flutter/flutter`), separate solo-safe hygiene (obsolete
-removed features, missing labels, verified duplicates) from owner-gated calls
-(closing enhancements, changing P1/P2 priorities, or editing assigned issues).
+Respect **Ring 3 vs. Ring 4A/4B governance** in
+[references/profiles.md](references/profiles.md). On shared upstream monorepos
+(`dart-lang/sdk`, `flutter/flutter`), keep solo-safe hygiene (obsolete removed
+features, missing labels, verified duplicates) separate from owner-gated calls
+such as closing enhancements, changing P1/P2 priorities, or editing actively
+assigned issues. Flag stale multi-year assignees or former team members for
+unassignment or rerouting instead of treating them as active owner gates.
 
 ### Stage 3: Mid-Flight Accuracy Red-Team (Every ~25 to 40 Live Actions)
 
