@@ -104,7 +104,13 @@ When creating a worktree, observe strict placement and naming rules:
      ```bash
      cd {sibling_worktree_path} && gh repo set-default origin
      ```
-7. **Output Clickable Link**: Provide the user with a clickable link to the new
+7. **Orient on the New Worktree**: When working in a session without a bound
+   workspace (or after branching from a lagging local checkout), orient on
+   `{sibling_worktree_path}` rather than the base checkout (`AGENTS.md`,
+   `CLAUDE.md`, `.agents/skills/*`, or
+   `kscripts gh-orient --dir {sibling_worktree_path}` if installed) so newly
+   landed repo-local skills and styleguides are discovered immediately.
+8. **Output Clickable Link**: Provide the user with a clickable link to the new
    worktree using the precise scheme
    `[link text](file:///absolute/path/to/worktree)`. Never wrap link text or
    syntax in backticks.
